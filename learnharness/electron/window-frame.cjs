@@ -2,15 +2,22 @@
 // launcher's Updating window (scripts/launcher/launch.cjs), so the app's
 // window opens exactly where the Updating one stood.
 
-/** The traffic lights' top-left corner in the window, in points, and each
- *  light's drawn diameter. Whole points: AppKit draws the lights on whole
- *  points (a y of 22.5 drew them at 23). Measured in the running app on
- *  16 Nov 2026: 14pt lights 9pt apart, the first at x 16 to 30, y 23 to 37,
- *  so their centre is y + LIGHT_SIZE / 2 = 30. The lights stay physical
- *  under zoom; the renderer gets that centre (--lh-lights-centre) and
- *  centres the folded sidebar's open button on it (app/globals.css). */
-const TRAFFIC_LIGHTS = { x: 16, y: 23 };
+/** The window's band, in points: the strip across the window's top that the
+ *  traffic lights, the sidebar's toggle and the pages' first rows share, and
+ *  the window's drag surface (`.lh-drag`, app/globals.css). */
+const WINDOW_BAND = 52;
+/** Each light's drawn diameter, in points. */
 const LIGHT_SIZE = 14;
+/** The traffic lights' top-left corner in the window, in points: centred in
+ *  the band, as T3 Code places them (DesktopWindow.ts: y = 52 / 2 - 7), so the
+ *  lights, the sidebar's toggle and the band's tabs share one centre line, 26.
+ *  Whole points: AppKit draws the lights on whole points. 14pt lights 9pt
+ *  apart, the first at x 16 to 30 (measured 16 Nov 2026). Until 11 Dec 2026
+ *  y was 23, which put the lights 4pt under the band's centre and the toggle
+ *  and tabs that followed them off it (Edo: "the sidebar UI/UX is messed up").
+ *  The lights stay physical under zoom; the renderer gets their centre
+ *  (--lh-lights-centre) and stands the sidebar's toggle on it (app/globals.css). */
+const TRAFFIC_LIGHTS = { x: 16, y: WINDOW_BAND / 2 - LIGHT_SIZE / 2 };
 
 const WINDOW_FRAME = {
 	width: 1440,
@@ -37,4 +44,4 @@ const WINDOW_FRAME = {
 	minHeight: 600,
 };
 
-module.exports = { TRAFFIC_LIGHTS, LIGHT_SIZE, WINDOW_FRAME };
+module.exports = { WINDOW_BAND, TRAFFIC_LIGHTS, LIGHT_SIZE, WINDOW_FRAME };

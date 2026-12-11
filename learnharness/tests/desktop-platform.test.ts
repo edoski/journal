@@ -39,11 +39,11 @@ function windowOptions(env: Record<string, string> = {}) {
 }
 
 describe("desktop window chrome", () => {
-	it("keeps the proven traffic lights in a sandboxed window", () => {
+	it("centres the traffic lights in the window's 52pt band, in a sandboxed window", () => {
 		const options = windowOptions();
 		assert.equal(options.titleBarStyle, "hiddenInset");
-		assert.deepEqual(options.trafficLightPosition, { x: 16, y: 23 });
-		assert.deepEqual(options.webPreferences.additionalArguments, ["--lh-lights-centre=30"], "the renderer gets the lights' centre: 23 + 14 / 2");
+		assert.deepEqual(options.trafficLightPosition, { x: 16, y: 19 }, "T3 Code's 52 / 2 - 7 (Edo, 11 Dec 2026)");
+		assert.deepEqual(options.webPreferences.additionalArguments, ["--lh-lights-centre=26"], "the renderer gets the lights' centre: 19 + 14 / 2, the band's centre");
 		assert.equal(options.webPreferences.contextIsolation, true);
 		assert.equal(options.webPreferences.sandbox, true);
 		assert.equal(options.webPreferences.nodeIntegration, false);
@@ -62,13 +62,13 @@ describe("desktop window chrome", () => {
 				ipcRenderer: { on() {} },
 			}),
 			// A sandboxed preload's process carries the window's arguments.
-			process: { argv: ["electron", "--lh-lights-centre=30"] },
+			process: { argv: ["electron", "--lh-lights-centre=26"] },
 		};
 		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), context);
 		assert.deepEqual(Object.keys(bridge).sort(), [
 			"expandWindow", "getZoom", "lightsCentre", "notify", "onInUse", "onOpen", "onResume", "onZoom", "pathForFile", "pickFolder",
 		]);
-		assert.equal(bridge.lightsCentre, 30);
+		assert.equal(bridge.lightsCentre, 26);
 	});
 });
 
