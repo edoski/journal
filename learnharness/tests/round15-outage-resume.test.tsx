@@ -111,7 +111,7 @@ function server() {
 
 function channel() {
 	let open: () => void = () => {};
-	const source: NotifySource = { close() {}, onOpen(cb) { open = cb; }, onEvent() {} };
+	const source: NotifySource = { close() {}, onOpen(cb) { open = cb; cb(); }, onEvent() {} }; // the channel opened with the page; `reconnect` is its open after a drop
 	return { source, reconnect: () => act(async () => open()) };
 }
 

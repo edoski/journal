@@ -1799,3 +1799,125 @@ def test_only_the_cli_reaches_migrate() -> None:
     for folder in ("src", "electron", "app", "scripts"):
         for path in (app / folder).rglob("*.[tj]s") if (app / folder).is_dir() else ():
             assert '"migrate"' not in path.read_text(encoding="utf-8"), path
+
+
+# --- size (H9, P2) ------------------------------------------------------------
+
+
+def filled(arc: str, count: int, **topic: Any) -> dict[str, Any]:
+    """``count`` new topics in ``arc``, each needing the one before."""
+    return {
+        f"{arc}-{n}": {
+            "title": f"{arc.title()} topic {chr(97 + n)}",
+            "arc": arc,
+            **topic,
+        }
+        for n in range(count)
+    }
+
+
+def test_an_arc_formed_past_the_bound_is_refused(workspace: Workspace) -> None:
+    """Edo, 11 Dec 2026: "some arcs have dozens of lessons"; a formation keeps
+    every arc to ``MAX_ARC_TOPICS``."""
+    most = arc_rules.MAX_ARC_TOPICS
+    big = {**deepcopy(FORMED)}
+    big["topics"] = {**TOPICS, **filled("limits", most - 1, needs=["limit"])}
+    refused(
+        workspace,
+        big,
+        f'arcs.limits: "Limits and continuity" would hold {most + 1} topics, past '
+        f"the {most} an arc holds; split it along its ideas",
+    )
+    big["topics"] = {**TOPICS, **filled("limits", most - 2, needs=["limit"])}
+    records.save(workspace, big)
+    assert len(arc_rules.members(records.load(workspace), "limits")) == most
+
+
+def test_a_save_that_grows_a_full_arc_is_refused(workspace: Workspace) -> None:
+    most = arc_rules.MAX_ARC_TOPICS
+    formed(workspace)
+    records.save(workspace, {"topics": filled("limits", most - 2, needs=["limit"])})
+    refused(
+        workspace,
+        {"topics": {"squeeze": {"title": "Squeeze theorem", "arc": "limits"}}},
+        f'"Limits and continuity" would hold {most + 1} topics',
+        "or give the new topics the next arc their prerequisites allow",
+    )
+    refused(
+        workspace,
+        {
+            "topics": {"riemann": {"arc": "limits"}},
+            "arc_change": {**REASON, "asked": "Put Riemann sums with limits"},
+        },
+        f'"Limits and continuity" would hold {most + 1} topics',
+    )
+
+
+def test_an_arc_stored_past_the_bound_stays_but_never_grows(
+    workspace: Workspace,
+) -> None:
+    """A record cut before the bound (the demo's Real analysis, 14 topics in
+    one arc) still loads and saves; it only takes no new topic."""
+    most = arc_rules.MAX_ARC_TOPICS
+    record = record_with()
+    record["topics"].update(filled("limits", most + 1, needs=["limit"]))
+    stored(workspace, record)
+    loaded = records.load(workspace)
+    assert arc_rules.over(loaded) == ["limits"]
+    assert arcs.report(loaded, ())["sizes"]["over"] == ["limits"]
+    records.save(workspace, {"topics": {"limit": {"title": "Limits of functions"}}})
+    refused(
+        workspace,
+        {"topics": {"squeeze": {"title": "Squeeze theorem", "arc": "limits"}}},
+        f"would hold {most + 4} topics",
+    )
+    assert placed(
+        workspace, {"squeeze": {"title": "Squeeze theorem", "needs": ["limit"]}}
+    ) == {"squeeze": "derivatives"}
+
+
+def test_a_topic_whose_arc_is_full_takes_the_next_arc_with_room(
+    workspace: Workspace,
+) -> None:
+    most = arc_rules.MAX_ARC_TOPICS
+    in_sections(workspace, "limit", derivative="Section 3.1")
+    records.save(
+        workspace, {"topics": filled("derivatives", most - 2, needs=["derivative"])}
+    )
+    assert placed(
+        workspace,
+        {"power": cites("Power rule", "book", "Section 3.3", needs=["derivative"])},
+    ) == {"power": "integrals"}
+
+
+def test_else_the_nearest_earlier_arc_its_prerequisites_allow(
+    workspace: Workspace,
+) -> None:
+    most = arc_rules.MAX_ARC_TOPICS
+    formed(workspace, path={"arcs": ORDER, "current": "ftc"})
+    records.save(
+        workspace,
+        {
+            "topics": {
+                **filled("integrals", most - 2, needs=["riemann"]),
+                **filled("derivatives", most - 3, needs=["derivative"]),
+            }
+        },
+    )
+    assert placed(workspace, {"area": {"title": "Area"}}) == {"area": "derivatives"}
+
+
+def test_a_topic_with_every_arc_in_its_range_full_is_refused(
+    workspace: Workspace,
+) -> None:
+    most = arc_rules.MAX_ARC_TOPICS
+    formed(workspace)
+    records.save(
+        workspace, {"topics": filled("integrals", most - 2, needs=["riemann"])}
+    )
+    refused(
+        workspace,
+        {"topics": {"volume": {"title": "Volumes", "needs": ["ftc"]}}},
+        'topics.volume: every arc it may join ("Integrals") holds the '
+        f"{most} topics an arc holds; split the full arc along its ideas",
+    )

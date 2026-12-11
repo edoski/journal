@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { ChatListItem } from "@/src/core";
-import { useServerEvent, useServerResync } from "@/components/server-events";
+import { useServerEvent } from "@/components/server-events";
+import { dataStore } from "@/components/store/store";
+import { CHATS_READ, useData } from "@/components/store/use-data";
 import { focusWhereHeTypes } from "@/components/ui/overlay";
 
 /** The sidebar's snapshot as a turn starts or settles in this window: a
@@ -105,43 +107,33 @@ export function opensSearchResult(target: EventTarget | null): boolean {
 }
 
 export function useSessionsSidebar({ open, toggle }: { open: boolean; toggle: () => void }) {
-	const [chats, setChats] = useState<ChatListItem[] | null>(null);
+	// The session list from the window's store (components/store/store.ts):
+	// read once, then every change the server pushes (a turn, a rename, a
+	// delete, a dismissal) lands in it, so a page change reads nothing.
+	const read = useData(CHATS_READ);
+	const chats = useMemo(() => read.value?.chats ?? (read.status === "failed" ? [] : null), [read.value, read.status]);
 	const [query, setQuery] = useState("");
 	const pathname = usePathname();
 	const router = useRouter();
 
-	// Whether the server's snapshot landed (settleSnapshot reads it).
-	const refreshInFlightRef = useRef<Promise<boolean> | null>(null);
-	/** Bumped by a course's delete: a list read begun before it is stale. */
-	const deletes = useRef(0);
-	const refresh = useCallback((): Promise<boolean> => {
-		// In-flight coalesce (S6): event bursts may land several refresh
-		// calls at once — one fetch serves them all; anything newer arrives
-		// with the next event's fetch.
-		if (refreshInFlightRef.current) return refreshInFlightRef.current;
-		const reading = (async () => {
-			const begun = deletes.current;
-			try {
-				const res = await fetch("/api/chats", { cache: "no-store" });
-				if (!res.ok) throw new Error(`the sessions list failed: ${res.status}`);
-				const d = (await res.json()) as { chats: ChatListItem[] };
-				if (begun === deletes.current) setChats(d.chats);
-				return true;
-			} catch {
-				// a transient failure keeps the last snapshot
-				setChats((prev) => prev ?? []);
-				return false;
-			} finally {
-				refreshInFlightRef.current = null;
-			}
-		})();
-		refreshInFlightRef.current = reading;
-		return reading;
+	// Whether the server's list landed (settleSnapshot reads it).
+	const refresh = useCallback((): Promise<boolean> => dataStore().load(CHATS_READ), []);
+	/** Changes rows here at once, until the server's next frame for them. */
+	const setChats = useCallback((change: (chats: ChatListItem[] | null) => ChatListItem[] | null) => {
+		const store = dataStore();
+		const before = store.read(CHATS_READ)?.chats ?? null;
+		const after = change(before);
+		if (!before || !after) return;
+		const kept = new Map(after.map((c) => [c.id, c]));
+		for (const row of before) {
+			const next = kept.get(row.id);
+			if (next !== row) store.patch(`chats/${row.id}`, () => next ?? null);
+		}
 	}, []);
 
 	/* Instant rename propagation (2026-09-17): the chat header's rename
-	   commits dispatch lh:chat-renamed; patch the snapshot in place instead
-	   of waiting for the 2.5s poll. */
+	   commits dispatch lh:chat-renamed; patch the list in place instead
+	   of waiting for the server's frame. */
 	useEffect(() => {
 		const onRenamed = (e: Event) => {
 			const { id, title } = (e as CustomEvent<{ id: string; title: string }>).detail;
@@ -149,75 +141,32 @@ export function useSessionsSidebar({ open, toggle }: { open: boolean; toggle: ()
 		};
 		window.addEventListener("lh:chat-renamed", onRenamed);
 		return () => window.removeEventListener("lh:chat-renamed", onRenamed);
-	}, []);
+	}, [setChats]);
 
 	/* INSTANT TURN-STATE (owner, sidebar round 2026-10-02): the open
 	   session broadcasts lh:turn-state the instant its turn starts
 	   (submitted — the optimistic machine's own flip) and at settle —
 	   busy mirrors the server's own definition (isTurnRunning), so the
-	   patch is exact: spinner up the moment the action happens, cleared
-	   and refetched once at settle (title/order move with turns). The
-	   events channel is the backstop for everything only the server
-	   knows: other windows, wake turns in unopened sessions. A start on
-	   a chat not yet in the snapshot (a brand-new session) = one
-	   immediate refresh instead of a patch. */
-	const chatsRef = useRef(chats);
-	chatsRef.current = chats;
+	   patch is exact: spinner up the moment the action happens, and at
+	   settle the server's list replaces it. Everything only the server
+	   knows (other windows, wake turns in unopened sessions, a brand-new
+	   session) arrives as the server's frames. */
 	useEffect(() => {
 		const onTurnState = (e: Event) => {
 			const { id, running } = (e as CustomEvent<{ id: string; running: boolean }>).detail;
-			if (running && !chatsRef.current?.some((c) => c.id === id)) {
-				void refresh(); // the brand-new session: it isn't in the snapshot yet
-				return;
-			}
 			setChats((prev) => turnStatePatch(prev, id, running));
-			// Settle: the server snapshot is now truthful — land it now.
+			// Settle: the server's list is now truthful — land it now.
 			if (!running) void settleSnapshot(refresh, setChats, id);
 		};
 		window.addEventListener("lh:turn-state", onTurnState);
 		return () => window.removeEventListener("lh:turn-state", onTurnState);
-	}, [refresh]);
+	}, [refresh, setChats]);
 
-	/* PUSH (architecture S6, 2026-10-02): the 2.5s poll is RETIRED — the
-	   last standing network poll in the app. List truth arrives as
-	   events: chats-changed (create/rename/delete — the list-SHAPE
-	   writes), turn-started/turn-settled for EVERY chat (unfiltered:
-	   any chat's turn flips busy/order/phase in this list), and
-	   record-changed for the turn-less record writes (an idle dismissal
-	   clears a waiting question or problem). Announced
-	   fetches ride the 250ms trailing debounce (the S4/S5 law); resync
-	   (reconnect / dev-restart) is immediate. lh:turn-state +
-	   lh:chat-renamed stay for same-tab INSTANTS — local beats any
-	   round-trip. */
-	const refreshRef = useRef(refresh);
-	refreshRef.current = refresh;
-	const eventDebounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-	const scheduleEventRefresh = () => {
-		if (eventDebounceRef.current) clearTimeout(eventDebounceRef.current);
-		eventDebounceRef.current = setTimeout(() => {
-			eventDebounceRef.current = undefined;
-			void refreshRef.current();
-		}, 250);
-	};
-	useServerEvent("chats-changed", scheduleEventRefresh);
-	useServerEvent("turn-started", scheduleEventRefresh);
-	useServerEvent("turn-settled", scheduleEventRefresh);
-	useServerEvent("record-changed", scheduleEventRefresh);
 	// A deleted course's sessions are history at once, on the event that flips its open lesson (round 21, m8: its
 	// card read "Your turn" in both windows for at least 2.4 s, and opened the deleted course's review).
 	useServerEvent("courses-changed", ({ deleted }) => {
-		if (!deleted) return;
-		deletes.current++;
-		setChats((prev) => prev?.map((c) => (c.course?.workspace === deleted ? { ...c, courseDeleted: true } : c)) ?? prev);
-		scheduleEventRefresh();
+		if (deleted) setChats((prev) => prev?.map((c) => (c.course?.workspace === deleted ? { ...c, courseDeleted: true } : c)) ?? prev);
 	});
-	useServerResync(() => void refreshRef.current());
-	useEffect(
-		() => () => {
-			if (eventDebounceRef.current) clearTimeout(eventDebounceRef.current);
-		},
-		[],
-	);
 
 	/* ── Keyboard seams (shortcut wave A, 2026-09-17; search-walk round
 	   2026-10-10) ── ⌘⇧F focuses the search field — and THE SEARCH OWNS THE
@@ -326,7 +275,7 @@ export function useSessionsSidebar({ open, toggle }: { open: boolean; toggle: ()
 		}
 	}, []);
 
-	// Delete success: patch the list instantly (the poll is the backstop)
+	// Delete success: patch the list instantly (the server's frame agrees)
 	// and navigate home if the open session died (the chat view unmounts —
 	// drafts die with it, no orphan bubbles).
 	const onDeleted = useCallback(
@@ -335,7 +284,7 @@ export function useSessionsSidebar({ open, toggle }: { open: boolean; toggle: ()
 			setChats((prev) => (prev ? prev.filter((c) => c.id !== id) : prev));
 			if (pathname === `/chat/${id}`) router.push("/");
 		},
-		[pathname, router],
+		[pathname, router, setChats],
 	);
 
 	useEffect(() => {
@@ -355,13 +304,6 @@ export function useSessionsSidebar({ open, toggle }: { open: boolean; toggle: ()
 		if (kbdIndex === null) return;
 		listRef.current?.querySelectorAll('[data-testid^="session-row"]')[kbdIndex]?.scrollIntoView({ block: "nearest" });
 	}, [kbdIndex]);
-
-	useEffect(() => {
-		if (!open) return;
-		void refresh();
-		// Opening + navigation refetch; while open, the events channel owns
-		// freshness (S6) — no interval, nothing standing.
-	}, [open, pathname, refresh]);
 
 	const openChat = (id: string) => {
 		setKbdIndex(null);

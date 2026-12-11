@@ -291,15 +291,22 @@ describe("send_to_user Markdown", () => {
 });
 
 describe("send_to_user interrupted generations", () => {
-	for (const stopReason of ["error", "aborted"] as const) {
-		it(`${stopReason} without a tool result never becomes delivered teaching; ordinary text stays unchanged`, () => {
-			const message = { ...assistant([fauxText("Keep ordinary text."), outputCall("Unfinished output.")]), stopReason };
-			const messages = [message];
-			assert.deepEqual(prose(projectView(messages)), ["Keep ordinary text."]);
-			assert.deepEqual(prose(projectView(JSON.parse(JSON.stringify(messages)))), ["Keep ordinary text."]);
-			assert.equal(sessionMarkdown(messages, { anchors: false }), "### Teacher\n\nKeep ordinary text.");
-		});
-	}
+	it("error without a tool result never becomes delivered teaching; ordinary text stays unchanged", () => {
+		const message = { ...assistant([fauxText("Keep ordinary text."), outputCall("Unfinished output.")]), stopReason: "error" as const };
+		const messages = [message];
+		assert.deepEqual(prose(projectView(messages)), ["Keep ordinary text."]);
+		assert.deepEqual(prose(projectView(JSON.parse(JSON.stringify(messages)))), ["Keep ordinary text."]);
+		assert.equal(sessionMarkdown(messages, { anchors: false }), "### Teacher\n\nKeep ordinary text.");
+	});
+
+	// A stopped call holds only what the voice guard let through as it
+	// streamed, which is what he read (Edo, 11 Dec 2026): it stays.
+	it("aborted keeps what its message had shown him, beside the ordinary text", () => {
+		const message = { ...assistant([fauxText("Keep ordinary text."), outputCall("What he read.")]), stopReason: "aborted" as const };
+		const messages = [message];
+		assert.deepEqual(prose(projectView(messages)), ["Keep ordinary text.", "What he read."]);
+		assert.deepEqual(prose(projectView(JSON.parse(JSON.stringify(messages)))), ["Keep ordinary text.", "What he read."]);
+	});
 });
 
 describe("send_to_user native flow (offline)", () => {

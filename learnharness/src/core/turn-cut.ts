@@ -1,4 +1,4 @@
-import { nativeInputCause, needsContinuation, NEUTRAL_MARKERS, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, SEND_TO_USER_TOOL, type LhMessage } from "./native-messages.ts";
+import { nativeInputCause, needsContinuation, NEUTRAL_MARKERS, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, SEND_TO_USER_TOOL, sendToUserText, type LhMessage } from "./native-messages.ts";
 import { QUESTION_TOOLS } from "./pending.ts";
 
 /**
@@ -23,6 +23,29 @@ function isEmptyStop(m: LhMessage): boolean {
 		!m.content.some((b) => (b.type === "text" && b.text.trim() !== "") || (b.type === "toolCall" && hasArguments(b.arguments)));
 }
 
+/** A reply he stopped while its messages streamed, after they had shown
+ *  him words (Edo, 11 Dec 2026: the tutor's words show a sentence at a
+ *  time): thinking and messages only, at least one of them begun. What
+ *  its messages hold is what he read (native-messages.ts
+ *  `failedOutputCallIds`), and it stays. */
+function isStopMidMessage(m: LhMessage): boolean {
+	if (m.role !== "assistant" || m.stopReason !== "aborted") return false;
+	const said = m.content.some((b) => sendToUserText(b) !== undefined);
+	return said && m.content.every((b) => b.type === "thinking" || (b.type === "text" && b.text.trim() === "") || (b.type === "toolCall" && b.name === SEND_TO_USER_TOOL));
+}
+
+/** What he read of the reply the record ends at, when he stopped it
+ *  mid-message (`isStopMidMessage`), with only neutral markers after;
+ *  empty otherwise. His next input carries it to the tutor, whose
+ *  session never held that reply (input-events.ts). Pure. */
+export function readOfStop(messages: readonly LhMessage[]): string[] {
+	let i = messages.length - 1;
+	while (i >= 0 && isNeutral(messages[i]!)) i--;
+	const last = messages[i];
+	if (!last || !isStopMidMessage(last) || last.role !== "assistant") return [];
+	return last.content.flatMap((b) => sendToUserText(b) ?? []);
+}
+
 /** What of a reply he reads: text the voice guard kept, a message sent
  *  to him, a question, a problem, a problem's close (its marks and model
  *  solution), and a save of his work (the mark under his answer; round 9:
@@ -40,6 +63,7 @@ function saidSinceInput(messages: readonly LhMessage[]): boolean {
 		const m = messages[i]!;
 		if (m.role === "assistant") {
 			if (isEmptyStop(m)) continue;
+			if (isStopMidMessage(m)) return true;
 			if (m.stopReason === "error" || m.stopReason === "aborted") return false;
 			if (m.content.some((b) => (b.type === "text" && b.text.trim() !== "") || (b.type === "toolCall" && SHOWN_TOOLS.includes(b.name) && hasArguments(b.arguments)))) return true;
 			continue;
@@ -66,7 +90,7 @@ export function replyCutOf(messages: readonly LhMessage[]): "stopped" | "stopped
 	while (i >= 0 && isNeutral(messages[i]!)) i--;
 	const last = messages[i];
 	if (!last) return null;
-	if (last.role === "assistant") return isEmptyStop(last) ? (saidSinceInput(messages.slice(0, i)) ? "stopped-mid" : "stopped") : null;
+	if (last.role === "assistant") return isStopMidMessage(last) ? "stopped-mid" : isEmptyStop(last) ? (saidSinceInput(messages.slice(0, i)) ? "stopped-mid" : "stopped") : null;
 	if (last.role === "toolResult") return null;
 	return nativeInputCause(last as never, messages.slice(0, i) as never) === "learner" ? "lost" : null;
 }
@@ -101,14 +125,15 @@ export function continuationOwed(messages: readonly LhMessage[]): boolean {
 	return needsContinuation(messages) || replyCutOf(messages) !== null;
 }
 
-/** The empty stopped replies a `continue` steps past (round 4): the record
- *  keeps them, since they show his stop, but the tutor resumes from the
- *  input before them, which pi needs as the history's last message. Pure. */
+/** The stopped replies a `continue` steps past (round 4): the record
+ *  keeps them, since they show his stop and what he read, but the tutor
+ *  resumes from the input before them, which pi needs as the history's
+ *  last message; what he read reaches it as a note (`readOfStop`). Pure. */
 export function stoppedReplyIds(messages: readonly LhMessage[]): Set<string> {
 	const ids = new Set<string>();
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const m = messages[i]!;
-		if (isEmptyStop(m)) ids.add(m.id);
+		if (isEmptyStop(m) || isStopMidMessage(m)) ids.add(m.id);
 		else if (!isNeutral(m)) break;
 	}
 	return ids;

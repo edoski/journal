@@ -35,5 +35,5 @@ export interface StudyCourse {
  *  Journal (none on its day off, or without a Journal): the hours the Mac
  *  app's morning notice keeps to. */
 export type StudyListing =
-	| { available: true; courses: StudyCourse[]; failed: UnreadableCourse[]; hours?: readonly StudyWindow[] }
+	| { available: true; courses: StudyCourse[]; failed: UnreadableCourse[]; hours?: readonly StudyWindow[]; readAt?: string }
 	| { available: false; reason: string };

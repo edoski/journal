@@ -200,7 +200,8 @@ export async function openDemoApp(day = "2026-11-08") {
 	const { CoursePage } = await import("../../components/course-page/course-page.tsx");
 	const { workspaceOf } = await import("../../components/unit-inbox/unit-href.ts");
 	const { forgetStudyHome } = await import("../../components/study-home/use-study-home.ts");
-	const { subscribe, emit } = await import("../../src/core/events.ts");
+	const { subscribe, emit, eventsCursor } = await import("../../src/core/events.ts");
+	const { CalendarPage } = await import("../../components/calendar/calendar-page.tsx");
 	const { stores } = await import("../../src/server/stores.ts");
 	const { newDoneTonightMessage } = await import("../../src/core/native-messages.ts");
 	const { withDayWords } = await import("../../src/core/day-words.ts");
@@ -267,15 +268,19 @@ export async function openDemoApp(day = "2026-11-08") {
 	};
 	Object.defineProperty(globalThis, "fetch", { value: fetchApp, configurable: true, writable: true });
 
-	// The window's channel: the server's own event bus, as /api/events streams it.
+	// The window's channel: the server's own event bus, as /api/events streams it. It opens as the app's does
+	// after the page's own render: from the bus's frame at that render, so it resumes and missed nothing.
 	const channel = () => {
+		const at = eventsCursor();
 		const named = new Map<string, (raw: string) => void>();
 		const off = subscribe(({ type, ...payload }) => named.get(type)?.(JSON.stringify(payload)));
 		return {
 			onEvent(name: string, cb: (raw: string) => void) {
 				named.set(name, cb);
 			},
-			onOpen() {},
+			onOpen(cb: (open: { boot: string; seq: number; resumed: boolean }) => void) {
+				queueMicrotask(() => cb({ ...at, resumed: true }));
+			},
 			close: off,
 		};
 	};
@@ -289,6 +294,7 @@ export async function openDemoApp(day = "2026-11-08") {
 
 	function page(pathname: string): React.ReactNode {
 		if (pathname === "/") return <StudyHome />;
+		if (pathname === "/calendar") return <CalendarPage />;
 		// A lesson's own page is not drawn here: he is in it, and the rest of the window is the shell's.
 		if (pathname.startsWith("/chat/")) return lessonPage ?? <main data-slot="lesson-stand-in" />;
 		const unit = /^\/unit\/([^/]+)(?:\/([^/]+))?$/.exec(pathname);

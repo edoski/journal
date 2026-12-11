@@ -36,15 +36,17 @@ ready = "http:web/api/courses"
 # Prints CDP, for puppeteer.connect({ browserURL }), and WEB, the server. The build reruns when the app's source changes,
 # and the server and shell restart after it; a change to the shell's own code restarts the shell. It builds into this
 # checkout's .next, as that launcher does, so one desktop lease runs per checkout. The server runs without the packaged
-# app's per-launch API capability, as the app recipe's next dev does. The shell runs under xvfb-run on Linux, and
-# refuses on a Mac until the desktop driver's hidden shell lands: its window would show on Edo's screen.
+# app's per-launch API capability, as the app recipe's next dev does. The shell is the desktop driver's hidden one
+# (scripts/desktop-driver): on a Mac its window is transparent, click-through and off-screen, never on Edo's screen; on
+# Linux it runs under xvfb-run. Its window is Edo's, 1512x949 (a 1512x982 screen less the menu bar); CONTROL sizes and
+# zooms it (POST /size?width=&height=, /zoom?factor=).
 [recipe.desktop]
 summary = "Chiron's production desktop app against a demo world of its own, CDP on a leased port: lease get desktop"
 params = { day = "2026-11-08" }
 dirs = ["world"]
-ports = ["server", "cdp"]
+ports = ["server", "cdp", "control"]
 env = { HOME = "${dir.world}/home", VAULT_DIR = "${dir.world}/vault", LH_DATA_DIR = "${dir.world}/data", LH_LEARNING_ENGINE = "${checkout}", LEARNING_TODAY = "${param.day}", NEXT_TELEMETRY_DISABLED = "1", PYTHONDONTWRITEBYTECODE = "1" }
-export = { CDP = "http://127.0.0.1:${port.cdp}", WEB = "http://127.0.0.1:${port.server}" }
+export = { CDP = "http://127.0.0.1:${port.cdp}", WEB = "http://127.0.0.1:${port.server}", CONTROL = "http://127.0.0.1:${port.control}" }
 
 [[recipe.desktop.step]]
 job = "world"
@@ -75,13 +77,13 @@ ready = "http:server/api/courses"
 [[recipe.desktop.step]]
 job = "shell-code"
 run = ["true"]
-inputs = ["learnharness/electron/**", "learnharness/scripts/desktop-shell.mjs"]
+inputs = ["learnharness/electron/**", "learnharness/scripts/desktop-shell.mjs", "learnharness/scripts/desktop-driver/**"]
 
 [[recipe.desktop.step]]
 proc = "shell"
 cwd = "learnharness"
-run = ["node", "scripts/desktop-shell.mjs", "--url", "http://127.0.0.1:${port.server}", "--cdp", "${port.cdp}", "--user-data", "${dir.world}/electron"]
-ready = "http:cdp/json/version"
+run = ["node", "scripts/desktop-shell.mjs", "--url", "http://127.0.0.1:${port.server}", "--cdp", "${port.cdp}", "--control", "${port.control}", "--user-data", "${dir.world}/electron"]
+ready = "http:control/state"   # answers once the app's window has loaded
 
 # The app's whole suite and the engine's gate may run on whichever machine runs them best now, this one or a peer the
 # machine config names (lease's docs/placement.md): `lease run -- npm test` from learnharness/, and

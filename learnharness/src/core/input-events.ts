@@ -62,6 +62,7 @@ import {
 	questionCallsOf,
 	pendingProblemDismissalOf,
 	newUngradedAnswerMessage,
+	newStoppedReadMessage,
 	ungradedAnswerOf,
 	newAskedMessage,
 	newUngradedWorkMessage,
@@ -69,6 +70,7 @@ import {
 	NEUTRAL_MARKERS,
 } from "./native-messages.ts";
 import { sessionEndOf } from "./session-end.ts";
+import { readOfStop } from "./turn-cut.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
 import { markLinks } from "./answer-marks.ts";
 import { isMarkResult, MARK_RESULTS, type MarkResult } from "./contracts/marks.ts";
@@ -346,7 +348,7 @@ export function inputAppends(
 ): LhMessage[] {
 	switch (input.type) {
 		case "text":
-			return [...dismissalConclusion(record), ...ungradedNote(record), ...askedNote(record, input), newUserMessage(input.text, input.photos)];
+			return [...dismissalConclusion(record), ...ungradedNote(record), ...stoppedReadNote(record), ...askedNote(record, input), newUserMessage(input.text, input.photos)];
 		case "answer": {
 			const pending = danglingQuestionOf(record.messages);
 			if (!pending || pending.toolCallId !== input.toolCallId) {
@@ -360,7 +362,7 @@ export function inputAppends(
 				: [result];
 		}
 		case "continue":
-			return dismissalConclusion(record);
+			return [...dismissalConclusion(record), ...stoppedReadNote(record)];
 		case "retry":
 			// The input already landed write-ahead. retryDrops affects only
 			// the temporary agent history — nothing new appends here.
@@ -486,6 +488,13 @@ export function tonightAppends(record: { messages: LhMessage[]; kind?: SessionMo
 function askedNote(record: { messages: LhMessage[] }, input: Extract<ChatInput, { type: "text" }>): LhMessage[] {
 	if (!input.asked) return [];
 	return [newAskedMessage(activeProblemOf(record.messages) && !pendingProblemDismissalOf(record.messages) ? "problem" : "question")];
+}
+
+/** The note a reply he stopped mid-message gives his next input: what he
+ *  read of it, which the tutor's session never held (`readOfStop`). */
+function stoppedReadNote(record: { messages: LhMessage[] }): LhMessage[] {
+	const read = readOfStop(record.messages);
+	return read.length ? [newStoppedReadMessage(read)] : [];
 }
 
 function ungradedNote(record: { messages: LhMessage[] }): LhMessage[] {

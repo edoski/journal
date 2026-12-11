@@ -1,11 +1,11 @@
-import { deleteCourse, listCourses, renameCourse } from "@/src/server";
+import { coursesProjection, deleteCourse, project, projectionResponse, renameCourse } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
 /** The course chooser: the learning engine's registered courses and study
  *  roots, or `available: false` when the engine cannot run. */
 export async function GET() {
-	return Response.json(await listCourses());
+	return projectionResponse(await project(coursesProjection));
 }
 
 /** Rename a course: `{workspace, title}`. */

@@ -3,40 +3,45 @@
 // running, with DevTools on a given port: the `shell` step of lease.toml's
 // `desktop` recipe, as the Spotlight launcher loads the shell against its own
 // server (LH_DEV_URL: a server the shell does not start).
-//   node scripts/desktop-shell.mjs --url <server> --cdp <port> --user-data <folder>
-// --user-data names the shell's userData folder (LH_USER_DATA_DIR), never his;
-// the shell adds "-dev" to it, as it does for any LH_DEV_URL.
-// On Linux with no display it runs under xvfb-run, where no one sees it. On a
-// Mac it refuses: the window would show on Edo's screen, until the desktop
-// driver's hidden shell (scripts/desktop-driver) replaces electron/main.cjs here.
-import { spawn } from "node:child_process";
-import { createRequire } from "node:module";
-import * as path from "node:path";
-import { fileURLToPath } from "node:url";
+//   node scripts/desktop-shell.mjs --url <server> --cdp <port> --control <port> --user-data <folder> [--size 1512x949] [--lights]
+// It runs the desktop driver's hidden shell (scripts/desktop-driver): on a Mac
+// the window is transparent, click-through and off-screen, so nothing shows on
+// Edo's screen; on Linux it runs under xvfb-run. --control is the driver's
+// channel that sizes and zooms the window (POST /size?width=&height=,
+// /zoom?factor=). --user-data names the shell's userData folder
+// (LH_USER_DATA_DIR), never his; the shell adds "-dev" to it, as it does for
+// any LH_DEV_URL. --lights draws the traffic lights' stand-in, always on Linux.
 import { parseArgs } from "node:util";
+import { launchShell } from "./desktop-driver/client.mjs";
 
-const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const { values } = parseArgs({ options: { url: { type: "string" }, cdp: { type: "string" }, "user-data": { type: "string" } } });
-if (!values.url || !values.cdp || !values["user-data"]) {
-	console.error("usage: node scripts/desktop-shell.mjs --url <server> --cdp <port> --user-data <folder>");
+const { values } = parseArgs({
+	options: {
+		url: { type: "string" },
+		cdp: { type: "string" },
+		control: { type: "string" },
+		"user-data": { type: "string" },
+		size: { type: "string", default: "1512x949" },
+		lights: { type: "boolean", default: false },
+	},
+});
+if (!values.url || !values.cdp || !values.control || !values["user-data"]) {
+	console.error("usage: node scripts/desktop-shell.mjs --url <server> --cdp <port> --control <port> --user-data <folder> [--size 1512x949] [--lights]");
 	process.exit(2);
 }
+const [width, height] = values.size.split("x").map(Number);
 
-if (process.platform === "darwin") {
-	console.error("the desktop recipe runs on Linux until the desktop driver's hidden shell lands: on a Mac its window would show on the screen");
-	process.exit(1);
-}
-
-/** The Electron binary the app's packages installed (node_modules/electron/install.js). */
-const electron = /** @type {string} */ (createRequire(import.meta.url)("electron"));
-const args = [path.join(APP, "electron", "main.cjs"), `--remote-debugging-port=${values.cdp}`];
-// Chromium's setuid sandbox needs a root-owned helper an npm install does not make.
-if (process.platform === "linux") args.push("--no-sandbox");
-const headless = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
-const [command, argv] = headless ? ["xvfb-run", ["-a", "-s", "-screen 0 2560x1600x24", electron, ...args]] : [electron, args];
-
-const env = { ...process.env, LH_DEV_URL: values.url, LH_USER_DATA_DIR: path.resolve(values["user-data"]) };
-delete env.ELECTRON_RUN_AS_NODE;
-const shell = spawn(command, argv, { cwd: APP, env, stdio: "inherit" });
-for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => shell.kill(signal));
-shell.once("exit", (code, signal) => process.exit(code ?? (signal ? 128 : 1)));
+const shell = await launchShell({
+	url: values.url,
+	cdp: Number(values.cdp),
+	control: Number(values.control),
+	width,
+	height,
+	lights: values.lights || process.platform !== "darwin",
+	userData: values["user-data"],
+});
+await shell.browser.disconnect();
+console.log(JSON.stringify({ cdp: shell.cdp, control: shell.control, ...(await shell.state()) }));
+for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => void shell.close().then(() => process.exit(0)));
+const code = await shell.exited;
+console.error(`the shell exited (${code})`);
+process.exit(code ?? 1);

@@ -16,11 +16,29 @@ const mainRequire = createRequire(mainFile);
  * Then call the REAL createWindow with a stub Electron API and inspect its
  * constructor options. No rewritten copy of the production logic. */
 function windowOptions(env: Record<string, string> = {}) {
+	const win = shellWindow(env, 'createWindow("http://127.0.0.1:9000")');
+	// The options originate in a VM realm; normalize prototypes for assertions.
+	return JSON.parse(JSON.stringify(win.options));
+}
+
+function shellWindow(env: Record<string, string>, call: string, extra: Record<string, unknown> = {}) {
 	class FakeWindow {
 		constructor(readonly options: unknown) {}
-		webContents = { on() {}, setWindowOpenHandler() {} };
-		loadURL() {}
-		once() {}
+		urls: string[] = [];
+		throttled: boolean[] = [];
+		handlers: Record<string, () => void> = {};
+		webContents = { on() {}, setWindowOpenHandler() {}, setBackgroundThrottling: (on: boolean) => void this.throttled.push(on) };
+		// As Electron's: a promise, rejected when a later load cuts it short.
+		loadURL(url: string) {
+			this.urls.push(decodeURIComponent(url));
+			return Promise.resolve();
+		}
+		once(event: string, handler: () => void) {
+			this.handlers[event] = handler;
+		}
+		isDestroyed() {
+			return false;
+		}
 	}
 	const electron = {
 		app: { setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {}, requestSingleInstanceLock: () => false, quit() {} },
@@ -33,20 +51,34 @@ function windowOptions(env: Record<string, string> = {}) {
 		__dirname: dirname(mainFile),
 	};
 	runInNewContext(mainSource, context, { filename: mainFile });
-	const win = runInNewContext('createWindow("http://127.0.0.1:9000")', context) as FakeWindow;
-	// The options originate in a VM realm; normalize prototypes for assertions.
-	return JSON.parse(JSON.stringify(win.options));
+	return runInNewContext(call, Object.assign(context, extra)) as FakeWindow;
 }
 
 describe("desktop window chrome", () => {
-	it("keeps the proven traffic lights in a sandboxed window", () => {
+	it("centres the traffic lights in the window's 52pt band, in a sandboxed window", () => {
 		const options = windowOptions();
 		assert.equal(options.titleBarStyle, "hiddenInset");
-		assert.deepEqual(options.trafficLightPosition, { x: 16, y: 23 });
-		assert.deepEqual(options.webPreferences.additionalArguments, ["--lh-lights-centre=30"], "the renderer gets the lights' centre: 23 + 14 / 2");
+		assert.deepEqual(options.trafficLightPosition, { x: 16, y: 19 }, "T3 Code's 52 / 2 - 7 (Edo, 11 Dec 2026)");
+		assert.deepEqual(options.webPreferences.additionalArguments, ["--lh-lights-centre=26"], "the renderer gets the lights' centre: 19 + 14 / 2, the band's centre");
 		assert.equal(options.webPreferences.contextIsolation, true);
 		assert.equal(options.webPreferences.sandbox, true);
 		assert.equal(options.webPreferences.nodeIntegration, false);
+	});
+
+	it("paints its frame and the Opening line before the server answers, unthrottled until it first shows", async () => {
+		let serverUp = () => {};
+		const until = new Promise<void>((resolve) => (serverUp = resolve));
+		const win = shellWindow({}, 'createWindow("http://127.0.0.1:9000", { until })', { until });
+		assert.equal((win.options as { webPreferences: { backgroundThrottling: boolean } }).webPreferences.backgroundThrottling, false);
+		assert.equal(win.urls.length, 1, "one page before the server is up");
+		assert.match(win.urls[0] ?? "", /^data:text\/html.*Opening Chiron…/s);
+		assert.match(win.urls[0] ?? "", /background:#141414/, "the theme's background, the frame's own");
+		win.handlers.show?.();
+		assert.deepEqual(win.throttled, [true], "throttled again once shown, as any window");
+		serverUp();
+		await until;
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.deepEqual(win.urls.slice(1), ["http://127.0.0.1:9000"], "the app's page once the server is up");
 	});
 
 	it("preload exposes its small API without exposing Node/Electron to the renderer", () => {
@@ -62,13 +94,13 @@ describe("desktop window chrome", () => {
 				ipcRenderer: { on() {} },
 			}),
 			// A sandboxed preload's process carries the window's arguments.
-			process: { argv: ["electron", "--lh-lights-centre=30"] },
+			process: { argv: ["electron", "--lh-lights-centre=26"] },
 		};
 		runInNewContext(readFileSync(new URL("../electron/preload.cjs", import.meta.url), "utf8"), context);
 		assert.deepEqual(Object.keys(bridge).sort(), [
 			"expandWindow", "getZoom", "lightsCentre", "notify", "onInUse", "onOpen", "onResume", "onZoom", "pathForFile", "pickFolder",
 		]);
-		assert.equal(bridge.lightsCentre, 30);
+		assert.equal(bridge.lightsCentre, 26);
 	});
 });
 

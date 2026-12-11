@@ -506,8 +506,11 @@ body {
    - .lh-lights-band  the Proposed sidebar's top band: only where the
                        lights sit over it (the Mac app), 52px; elsewhere
                        none, so the sidebar opens on its Home row
-   - .lh-rail-toggle the folded rail's open button: beside the lights in
-                       the Mac app, where T3 Code puts its sidebar toggle
+   - .lh-rail-toggle the sidebar's toggle: the folded rail's open button in a
+                       browser; in the Mac app the one toggle, open or
+                       folded, beside the lights, where T3 Code puts its own
+   - .lh-browser-only the open sidebar's own Close sidebar (and the spacer
+                       matching it): the Mac app's toggle stands in the band
    - .lh-band-start  a page's band content: clear of the lights and that
                        button while the sidebar is folded in the Mac app
    ───────────────────────────────────────────────────────────────────────── */
@@ -557,18 +560,21 @@ body {
 	display: block;
 	height: calc(52px / var(--lh-zoom));
 }
-/* The folded rail's open button (RailOpenButton, drawn after the page).
-   In a browser it is centred in the rail's 52px head, at the top of the
-   48px rail where T3 Code's web build puts its toggle, level with the
-   rail's icons inside its 1px border.
+/* The sidebar's toggle (SidebarToggle, drawn after the page).
+   In a browser it is the folded rail's open button, centred in the rail's
+   52px head, at the top of the 48px rail where T3 Code's web build puts its
+   toggle, level with the rail's icons inside its 1px border.
    The rail stays 48px in the Mac app too (Edo, 16 Nov 2026: the 92px rail
    looked "extremely thick"). The lights sit over its head, so the button
    stands where T3 Code's sidebar toggle stands on macOS: in the window's
    band beside the lights, 90px in (`--desktop-window-controls-inset`, the
    T3 Code app's bundle), level with the lights (Edo, 16 Nov 2026: "yes
    lined up"): centred on their centre (--lh-lights-centre, from
-   electron/main.cjs). Both lengths are physical under zoom, as the lights
-   are. The page's band content starts a 12px gap past it (T3 Code's
+   electron/window-frame.cjs), which is the band's centre. Both lengths are
+   physical under zoom, as the lights are. It stays there open or folded,
+   T3 Code's one toggle (Edo, 11 Dec 2026: the open sidebar's Close sidebar
+   sat 130px right and 46px down, in Home's row, under an empty band). The
+   page's band content starts a 12px gap past it (T3 Code's
    `--workspace-titlebar-control-gap`) while the sidebar is folded. */
 /* The band's centre line: half the window's 52px band in a browser, the
    traffic lights' centre in the Mac app. The rail's open button, Home's
@@ -596,6 +602,9 @@ body {
 .lh-electron .lh-rail-toggle {
 	left: calc(90px / var(--lh-zoom));
 	transform: translateY(-50%);
+}
+.lh-electron .lh-browser-only {
+	display: none;
 }
 /* The lights sit over the rail's head, so its edge starts under the band:
    the head covers the rail's border, and no line runs through the lights. */

@@ -463,7 +463,7 @@ Structured-logging frameworks are still deferred; the baseline is one correlatio
 
 ### 10.1 The events channel — how the client learns truth moved
 
-Before 2026-10-02 the client discovered server-side change by polling: a lattice of interval polls (sidebar 2.5s, dock adaptive 2.5/10s, jobs 1/4s, graph status 2s, practice 2s, post-turn watches) whose blind spots were measured in the probe→teach handoff freeze (a server-initiated turn in a jobless session was invisible to an open view). The ruling: **push** — exactly one app-scoped SSE channel, `GET /api/events` (`core/events.ts` bus → `server/events-stream.ts` seam), held open by **one EventSource per open window** (`components/server-events.tsx`, mounted outermost in the root layout — the only file where `EventSource` exists). The client owns the connection's lifetime; the server frames `: ping` heartbeats every 25s and never closes first. **Notify→fetch**: payloads never carry data — an event says only *that* truth moved (plus a key like `chatId`); every consumer then fetches fresh from the normal endpoints. Reconnects (EventSource auto-retry) fire a **resync** hook per consumer for one immediate refetch, healing any events the gap ate.
+Before 2026-10-02 the client discovered server-side change by polling: a lattice of interval polls (sidebar 2.5s, dock adaptive 2.5/10s, jobs 1/4s, graph status 2s, practice 2s, post-turn watches) whose blind spots were measured in the probe→teach handoff freeze (a server-initiated turn in a jobless session was invisible to an open view). The ruling: **push** — exactly one app-scoped SSE channel, `GET /api/events` (`core/events.ts` bus → `server/events-stream.ts` seam), held open by **one EventSource per open window** (`components/server-events.tsx`, mounted outermost in the root layout — the only file where `EventSource` exists). The client owns the connection's lifetime; the server frames `: ping` heartbeats every 25s and never closes first. **The data itself** (speed round, 2026-12-11, after T3 Code's push of domain events; it replaced notify→fetch): the server keeps each read the pages make (`server/projections.ts`: the session list, Home's and the calendar's course reads, the course list, the background work, a session's jobs, a course's standing, a topic's read), reads it again in the background when its cause moves (an event, a write, a change in the Journal or the engine's folder), serving the one before until the new one lands, and pushes each changed piece as a `data` frame `{key, value, seq}` (`core/projections.ts` splits a read into keys, the same on both sides). Every frame carries an id `<boot>:<seq>`; a window that drops reconnects after the last id it saw and is sent the newest frame of every key it missed. The window keeps one store (`components/store/store.ts`): a read is asked for once, shared by every reader, and kept fresh by the frames; a page that opens again paints what the window holds. The fact events stay, for the consumers that act on them (a lesson attaching to a turn, a deleted course's lessons).
 
 ### 10.2 Event vocabulary
 
@@ -474,6 +474,7 @@ Before 2026-10-02 the client discovered server-side change by polling: a lattice
 | `jobs-changed` | `{chatId}` | every job-store write (create/update/delete-that-removed) |
 | `activity-changed` | `{}` | background runs `setRunPhase`/`finishRun` (lesson digest, course-map builder) |
 | `chats-changed` | `{}` | list-shape writes only: chat create/rename/delete-that-removed |
+| `data` | `{key, value, seq}` | a kept read the server read again, one frame per piece that changed (`publish`/`publishFamily`; `value: null` removes it) |
 
 ### 10.3 Emitter laws
 
@@ -489,8 +490,8 @@ The bus itself is a `globalThis`-backed listener set (the Next per-entry-module 
 - **Refs, not closures** — handlers read `localStreamRef`/`turnInFlightRef`/`statusRef`, never stale render state.
 - **The 409-race guard** — on `turn-started`, ignore when `localStreamRef.current` is held (the client's own turn just began; it owns that stream) or already attached; otherwise attach to the running turn (`GET /stream` live response).
 - **No mid-attached-stream sync** — while attached, the terminal frame owns settle; a `turn-settled`-triggered `syncFromServer` would swap a stale snapshot and break in-place continuation (the one exception: error status heals by detaching).
-- **~250ms trailing debounce** — bursty emitters coalesce into one fetch per window (sidebar/dock/jobs/graph/practice all share the shape).
-- **Resync on reconnect** — every consumer refetches once when the channel (re)opens.
+- **No fetch per event for a projected read** — the sidebar, Home, the course and topic pages, the calendar, the dock and a lesson's jobs draw from the window's store, which the frames keep fresh; the ~250ms trailing debounce remains only for reads the server does not project (graph, practice).
+- **Resync after a drop, never on the first open** — the page's render carries where the sequence stood (`eventsCursor`), so the channel's first open resumes from it and fires no resync; an open after a drop fires each consumer's resync once, and an open the server could not resume (it restarted) also has the store ask again for every read a page shows.
 
 ### 10.5 What remains bounded or local, and why
 

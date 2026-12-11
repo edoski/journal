@@ -5,7 +5,8 @@
  * sidebars still read "Calculus I · Your turn · Continue Calculus I review"
  * about 2.4 s after the delete, and pressing it opened the deleted course's
  * review. The sidebar now drops the course's cards on that same event,
- * before any read, and a read begun before it no longer puts them back.
+ * before any read, and a read begun before it no longer puts them back
+ * (since the speed round, 11 Dec 2026, such a read arrives pushed).
  */
 import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
@@ -27,6 +28,8 @@ Object.assign(globalThis, {
 
 const { createRoot } = await import("react-dom/client");
 const { ServerEventsProvider } = await import("../components/server-events.tsx");
+const { CHATS, STUDY } = await import("../src/core/index.ts");
+const { forgetDataStore } = await import("../components/store/store.ts");
 const { useSessionsSidebar } = await import("../components/sidebar-state.ts");
 const { useUnitInbox } = await import("../components/unit-inbox/use-unit-inbox.ts");
 const { nowFor } = await import("../components/unit-inbox/now-inbox.ts");
@@ -48,6 +51,7 @@ afterEach(async () => {
 	await act(async () => root?.unmount());
 	root = undefined;
 	globalThis.fetch = originalFetch;
+	forgetDataStore();
 });
 
 function channel() {
@@ -71,17 +75,9 @@ const settle = () => act(async () => { for (let i = 0; i < 10; i++) await new Pr
 
 describe("a deleted course's cards leave the sidebar on the delete's event (round 21, m8; 4 minor 4)", () => {
 	it("no Calculus I card once the event lands, and a read begun before it does not bring one back", async () => {
-		let deleted = false;
-		let hold = false;
-		const held: Array<() => void> = [];
 		globalThis.fetch = (async (input: RequestInfo | URL) => {
 			const url = new URL(String(input), "http://localhost");
-			const before = !deleted;
-			const answer = () =>
-				url.pathname === "/api/chats"
-					? Response.json({ chats: before ? [review] : [{ ...review, courseDeleted: true }] })
-					: Response.json({ available: true, courses: before ? [algebra, calculus] : [algebra], failed: [] });
-			return hold ? new Promise<Response>((resolve) => held.push(() => resolve(answer()))) : answer();
+			return url.pathname === "/api/chats" ? Response.json({ chats: [review] }) : Response.json({ available: true, courses: [algebra, calculus], failed: [] });
 		}) as unknown as typeof fetch;
 		const { source, push } = channel();
 		const host = document.createElement("div");
@@ -98,18 +94,13 @@ describe("a deleted course's cards leave the sidebar on the delete's event (roun
 		);
 		await settle();
 		assert.ok(cards.some((c) => c.startsWith("Calculus I · Your turn")), `before: ${JSON.stringify(cards)}`);
-		// Reads of both lists are in flight as he deletes: a turn settled and a record changed a moment before.
-		hold = true;
-		await push("turn-settled", { chatId: "c_other" });
-		await push("course-changed", { workspace: LA.workspace });
-		await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
-		assert.equal(held.length, 2, "both reads are in flight");
-		hold = false;
-		deleted = true;
 		await push("courses-changed", { deleted: CALC.workspace });
 		assert.deepEqual(cards.filter((c) => c.startsWith("Calculus I")), [], `on the event: ${JSON.stringify(cards)}`);
-		await act(async () => { for (const answer of held.splice(0)) answer(); });
-		await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+		// The server's reads begun before the delete land after it (speed round: they are pushed, 11 Dec 2026).
+		let seq = 100;
+		for (const [key, value] of [...STUDY.frames({ available: true, courses: [algebra, calculus], failed: [] }), ...CHATS.frames({ chats: [review] })]) {
+			await push("data", { key, value, seq: ++seq });
+		}
 		await settle();
 		assert.deepEqual(cards.filter((c) => c.startsWith("Calculus I")), [], `after the reads begun before it: ${JSON.stringify(cards)}`);
 	});

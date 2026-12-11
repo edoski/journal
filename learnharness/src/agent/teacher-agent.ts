@@ -32,6 +32,7 @@ const PROBE_DONE_TOOL = "probe_done";
 const STEP_QUESTION_TOOL = "explain";
 import { VoiceGuard } from "./voice-guard.ts";
 import { ClosedTurn } from "./closed-turn.ts";
+import { showWholeSentences } from "./streamed-message.ts";
 
 /**
  * The two teaching-side agents (docs/probe-teach-split.md): the PROBER and
@@ -206,6 +207,9 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			closing.screen(call);
 			if (lesson) voice.screen(call, reply);
 		},
+		// His words show as they stream, a whole sentence at a time, each
+		// once the guard lets it through (unguarded: as they come).
+		preview: (call, raw, reply) => (lesson ? voice.preview(call, raw, reply) : showWholeSentences(call, raw)),
 		settle: (message) => voice.settle(message),
 		heard: () => voice.heard(),
 		// Ordinary text never reaches him where send_to_user is his channel.

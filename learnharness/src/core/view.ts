@@ -231,6 +231,33 @@ export function inReadingOrder(messages: readonly LhMessage[]): readonly LhMessa
 	return held.length > 0 ? [...out, ...held] : out;
 }
 
+/** The next view, each message equal in value to the last view's message
+ *  of its id kept as that same object (T3 Code's
+ *  `reuseUnchangedThreadShells`): while a reply streams only its own
+ *  message is new, so the transcript's memoized rows (transcript-row.tsx)
+ *  draw only it. */
+export function reuseUnchanged(prior: readonly LhViewMessage[], next: LhViewMessage[]): LhViewMessage[] {
+	if (prior.length === 0) return next;
+	const byId = new Map(prior.map((m) => [m.id, m]));
+	return next.map((m) => {
+		const before = byId.get(m.id);
+		return before !== undefined && sameValue(before, m) ? before : m;
+	});
+}
+
+/** Equal plain data: arrays and plain objects by their entries, anything
+ *  else only when it is the same value. */
+function sameValue(a: unknown, b: unknown): boolean {
+	if (Object.is(a, b)) return true;
+	if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+	if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+	const proto = Object.getPrototypeOf(a);
+	if ((proto !== Object.prototype && proto !== null) || Object.getPrototypeOf(b) !== proto) return false;
+	const ka = Object.keys(a);
+	const kb = Object.keys(b);
+	return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
 /** Project the native record (+ live turn working list) into the client's
  *  view messages, in reading order (`inReadingOrder`). Pure: the same
  *  input always projects to the same list. */
@@ -360,9 +387,10 @@ export function projectView(record: readonly LhMessage[], live?: LiveTurnState):
 						part.sourceContentIndex = contentIndex;
 					}
 					if (block.name === SEND_TO_USER_TOOL) {
-						// Failed/aborted generations never execute their calls;
-						// the provider error/abort UI already owns that outcome.
-						if (assistant.stopReason === "error" || assistant.stopReason === "aborted" || repeatedOutputs.has(block.id)) continue;
+						// Failed generations never execute their calls; the
+						// provider error UI already owns that outcome. A reply he
+						// stopped keeps what it had shown him (failedOutputCallIds).
+						if (assistant.stopReason === "error" || repeatedOutputs.has(block.id)) continue;
 						const error = outputErrors.get(block.id);
 						if (error) applyResult(part, error);
 						if (part.state === "output-error") {
@@ -539,6 +567,8 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			return; // model-facing (the course brief, the setup's findings): nothing to render
 		case "ungraded-answer":
 			return; // model-facing: grade the answer a stop cut off
+		case "stopped-read":
+			return; // model-facing: what he read of a reply he stopped
 		case "session-mode":
 			return; // the creation's starting mode: nothing to render
 		case "graph-context": {

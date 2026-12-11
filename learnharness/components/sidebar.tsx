@@ -7,7 +7,7 @@ import { Hint } from "@/components/ui/hint";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { UnitSidebar } from "@/components/unit-inbox/unit-sidebar";
-import { RailOpenButton } from "@/components/unit-inbox/sidebar-rail";
+import { SidebarToggle } from "@/components/unit-inbox/sidebar-rail";
 import { ServerSidebarWidth } from "@/components/unit-inbox/sidebar-width";
 import { SIDEBAR_DEFAULT_WIDTH, SIDEBAR_OPEN_COOKIE, SIDEBAR_WIDTH_COOKIE, sidebarCookie } from "@/components/sidebar-cookies";
 import { kbdEventForAction } from "@/src/core";
@@ -68,9 +68,12 @@ declare global {
 	}
 }
 
-const SidebarContext = createContext<{ open: boolean; toggle: () => void }>({
+/** `macApp`: the Mac app's window, known once mounted (`IN_MAC_APP`): its
+ *  sidebar toggle stands beside the traffic lights, open or folded. */
+const SidebarContext = createContext<{ open: boolean; toggle: () => void; macApp: boolean }>({
 	open: false,
 	toggle: () => {},
+	macApp: false,
 });
 
 export function useSidebar() {
@@ -86,6 +89,7 @@ export function SidebarProvider({ children, initial = { open: null, width: SIDEB
 	const [open, setOpen] = useState(initial.open ?? true);
 	const [narrow, setNarrow] = useState(false);
 	const [mounted, setMounted] = useState(false);
+	const [macApp, setMacApp] = useState(false);
 
 	useEffect(() => {
 		// The Mac app (merged chrome, 2026-09-17): keys the .lh-electron CSS
@@ -95,6 +99,7 @@ export function SidebarProvider({ children, initial = { open: null, width: SIDEB
 		// render must agree (no hydration mismatch), and in any browser the
 		// class never appears.
 		if (IN_MAC_APP) {
+			setMacApp(true);
 			document.documentElement.classList.add("lh-electron");
 			document.documentElement.style.setProperty("--lh-lights-centre", `${window.lh?.lightsCentre}px`);
 		}
@@ -166,7 +171,7 @@ export function SidebarProvider({ children, initial = { open: null, width: SIDEB
 	}, [toggle]);
 
 	return (
-		<SidebarContext.Provider value={{ open: open && !narrow, toggle }}>
+		<SidebarContext.Provider value={{ open: open && !narrow, toggle, macApp }}>
 			<ServerSidebarWidth.Provider value={initial.width}>
 				{/* The sidebar's fold moves only once mounted, so nothing slides in
 				    on page load (.lh-sidebar-motion, app/globals.css). */}
@@ -178,7 +183,7 @@ export function SidebarProvider({ children, initial = { open: null, width: SIDEB
 
 /** The app frame: sidebar inline + content. Rendered once in the root layout. */
 export function AppShell({ children }: { children: React.ReactNode }) {
-	const { open, toggle } = useSidebar();
+	const { open, toggle, macApp } = useSidebar();
 	return (
 		<SettingsDialogProvider>
 			<UnitSidebar />
@@ -186,10 +191,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 			<main data-sidebar={open ? "open" : "folded"} className="min-w-0 flex-1">
 				{children}
 			</main>
-			{/* The folded rail's open button, after the page: in the Mac app it
-			    stands over the page's drag band, and Electron resolves drag
-			    regions in page order (unit-inbox.md, "Folded"). */}
-			<RailOpenButton shown={!open} onOpen={toggle} />
+			{/* The sidebar's toggle, after the page: in the Mac app it stands in
+			    the window's band beside the traffic lights, open or folded, over
+			    the band's drag surface, and Electron resolves drag regions in
+			    page order (unit-inbox.md, "The window's top-left"). */}
+			<SidebarToggle open={open} macApp={macApp} onToggle={toggle} />
 			{/* The single document-level keydown listener (keyboard wave A) —
 			    after the content in the tree, but it's window-level so order only
 			    matters for the events it dispatches, never for DOM priority. */}

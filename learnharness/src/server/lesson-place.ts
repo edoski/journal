@@ -1,8 +1,11 @@
 /**
  * The lesson page's one course read: where the lesson sits (its topic and
  * that topic's arc, `lessonPlaceOf`), for the top bar's links
- * (components/lesson/lesson-roadmap.md). One engine `map` call when the
- * page opens, bounded so a slow engine never holds the lesson: past the
+ * (components/lesson/lesson-roadmap.md). The map Home's read keeps on the
+ * server (server/projections.ts) when there is one, so a lesson opened
+ * after a save never waits on the engine (speed round, 11 Dec 2026); else
+ * one engine `map` call when the page opens, bounded so a slow engine never
+ * holds the lesson: past the
  * bound the bar opens without the topic and arc; a record that can't be
  * read places it on the course's last map read here (round 21, m10).
  */
@@ -13,6 +16,7 @@ import { lessonTopics } from "../core/course-map-build.ts";
 import { lessonPlaceOf, type LessonPlace } from "../core/lesson-place.ts";
 import { sessionTopicsOf } from "../core/native-messages.ts";
 import { lessonTakenUp, reviewRecord } from "../core/session-opening.ts";
+import { keptCourseMap } from "./projections.ts";
 import { stores } from "./stores.ts";
 import { continuedTask } from "./task-passage.ts";
 
@@ -53,7 +57,12 @@ export async function lessonPlace(chat: Pick<ChatRecord, "course" | "topics" | "
 	// whose arc came from it is read from the map without it.
 	const here = lessonTopics(stores.chatStore.listChats(), workspace)[0] ?? null;
 	const placeIn = async (told: string | null): Promise<LessonPlace | null> => {
-		const result = await stores.courseRecords.map(workspace, told);
+		// Home's map is the one told `here`: kept by the server, it places the
+		// lesson at once. Right after a save it is the map from before it until
+		// the server's read again lands, so a topic or arc that save moved, or
+		// a task's step, shows as before it until the lesson next opens.
+		const kept = told === here ? keptCourseMap(workspace) : null;
+		const result = kept ? { ok: true as const, map: kept } : await stores.courseRecords.map(workspace, told);
 		if (!result.ok) {
 			const last = lastMaps.get(workspace);
 			return last ? { ...lessonPlaceOf(last, topics), task: null } : null;

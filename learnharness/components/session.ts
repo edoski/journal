@@ -29,12 +29,28 @@ export interface UseChatSessionOptions {
 	initiallyInFlight?: boolean;
 }
 
+/** The record seeds this window mounted a lesson from. Back mounts the
+ *  page as the router cached it, from the same seed, which can be older
+ *  than the record (round 9: an empty session after Done for today); a page
+ *  the server just rendered brings a seed of its own, read at that render. */
+const mountedSeeds = new WeakSet<object>();
+
+/** Whether the window mounted a lesson from `seed` before (true once per
+ *  seed after its first mount). */
+export function mountedBefore(seed: object): boolean {
+	if (mountedSeeds.has(seed)) return true;
+	mountedSeeds.add(seed);
+	return false;
+}
+
 export function useChatSession({ chatId, initialMessages, initialError, initiallyInFlight }: UseChatSessionOptions) {
 	// The model is per-mount (chatId-keyed component); onChange forces the
 	// re-render. The ref pattern keeps it stable across renders.
 	const modelRef = useRef<SessionModel | null>(null);
+	const restoredRef = useRef(false);
 	if (modelRef.current === null) {
 		modelRef.current = new SessionModel({ chatId, initialMessages, initialError });
+		restoredRef.current = mountedBefore(initialMessages);
 	}
 	const model = modelRef.current;
 	// The render VERSION — bumped by every model change, so the state memo
@@ -83,11 +99,13 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 	// component. Enough leaked views starved every NEW request (navigation
 	// RSC fetches included) — the multi-session navigation freeze. Aborting
 	// costs nothing: navigating back replays the compacted log + live tail.
-	// Not in flight: one record read, because Back mounts the page as the
-	// router cached it (round 9: an empty session after Done for today).
+	// Not in flight: the page the server just rendered is the record (speed
+	// round, 11 Dec 2026, item 6: the lesson trusts it, and asks nothing);
+	// one record read only when Back mounted the page as the router cached
+	// it (round 9: an empty session after Done for today).
 	useEffect(() => {
 		if (initiallyInFlight) void model.resumeStream(false);
-		else void model.refreshFromRecord();
+		else if (restoredRef.current) void model.refreshFromRecord();
 		return () => {
 			model.stop();
 		};

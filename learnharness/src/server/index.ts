@@ -36,5 +36,6 @@ export { releasePrestart } from "./prestart.ts";
 export * from "./dismissal-park.ts";
 export { runPiTurn, piTurnResponse, type PiTurnHandle, type PiTurnSpec } from "./pi/ui-stream.ts";
 export * from "./observability.ts";
+export { activityProjection, calendarProjection, chatsProjection, coursesProjection, jobsProjection, project, projectionResponse, standingProjection, studyProjection, topicProjection } from "./projections.ts";
 export * from "./model-catalog.ts";
 export { claudeConnectionResponse } from "./claude-connection-http.ts";

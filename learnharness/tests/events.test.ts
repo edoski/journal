@@ -55,8 +55,8 @@ describe("event bus", () => {
 		// Every module instance must share ONE bus or nothing propagates
 		// (the original incident: page render vs route each held a private
 		// singleton). The key IS the contract.
-		const g = globalThis as { __lhEventBus?: unknown };
-		assert.ok(g.__lhEventBus instanceof Set, "the bus lives on globalThis");
+		const g = globalThis as { __lhEventBus?: { listeners?: unknown } };
+		assert.ok(g.__lhEventBus?.listeners instanceof Set, "the bus lives on globalThis");
 	});
 
 	it("an unsubscribe DURING emit is safe (snapshot iteration)", () => {
@@ -77,11 +77,14 @@ function decode(chunk: Uint8Array): string {
 	return new TextDecoder().decode(chunk);
 }
 
-/** A window's stream past its opening `retry:` line (round 8). */
+/** A window's stream past its opening `retry:` line (round 8) and its
+ *  `open` frame, which says where the event sequence stands (speed round). */
 async function opened(res: Response) {
 	const reader = res.body!.getReader();
 	const { value } = await reader.read();
 	assert.match(decode(value!), /^retry: \d+\n\n$/, "the stream opens with the reconnect wait");
+	const open = await reader.read();
+	assert.match(decode(open.value!), /^id: [^:\n]+:\d+\nevent: open\ndata: \{"boot":"[^"]+","seq":\d+,"resumed":false\}\n\n$/, "then says where the sequence stands");
 	return reader;
 }
 
@@ -98,10 +101,10 @@ describe("eventsResponse (the SSE seam)", () => {
 		emit("turn-started", { chatId: "chat_x" });
 		const { value, done } = await reader.read();
 		assert.equal(done, false);
-		assert.equal(
+		assert.match(
 			decode(value!),
-			'event: turn-started\ndata: {"chatId":"chat_x"}\n\n',
-			"one parseable SSE frame: type on the event line, payload on the data line",
+			/^id: [^:\n]+:\d+\nevent: turn-started\ndata: \{"chatId":"chat_x"\}\n\n$/,
+			"one parseable SSE frame: its number in the sequence, type on the event line, payload on the data line",
 		);
 		await reader.cancel();
 	});

@@ -56,15 +56,16 @@ describe("notify hub + wireSource (the client channel wiring)", () => {
 		assert.deepEqual(got, ["chat_wire", "settled:chat_wire"]);
 	});
 
-	it("open fires resync (initial AND reconnect — EventSource's own retry exploited)", () => {
+	it("a reconnect fires resync; the first open does not (speed item 2: it opened after the page's own render)", () => {
 		const hub = createNotifyHub();
 		const src = fakeSource();
 		wireSource(src, hub);
 		let resyncs = 0;
 		hub.onResync(() => resyncs++);
 		src.open();
-		src.open(); // the reconnect case: same callback, fired again
-		assert.equal(resyncs, 2);
+		assert.equal(resyncs, 0);
+		src.open(); // the reconnect case: same callback, fired then
+		assert.equal(resyncs, 1);
 	});
 
 	it("a throwing handler never breaks its neighbors (the bus's isolation law)", () => {

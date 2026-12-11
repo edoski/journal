@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { ChatListItem, StudyCourse, StudyListing, UnreadableCourse } from "@/src/core";
-import { useServerEvent, useServerResync } from "@/components/server-events";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { STUDY, type ChatListItem, type StudyCourse, type UnreadableCourse } from "@/src/core";
+import { useServerEvent } from "@/components/server-events";
+import { dataStore } from "@/components/store/store";
+import { STUDY_READ, useData } from "@/components/store/use-data";
 import { useDayChange } from "@/components/day-change";
 import { buildInbox, type FoldedShelf, type UnitInbox } from "@/components/unit-inbox/units";
 import { withLessonHere } from "@/components/study-home/study-facts";
@@ -24,51 +26,25 @@ export type InboxState =
 
 type StudyRead = { courses: StudyCourse[]; failed: UnreadableCourse[] };
 
-/** Every course's map, read once per mount and again whenever a course
- *  record changes, a course is added, renamed or deleted, or the day turns
- *  over. Reads never overlap: an event during a read asks for one more
- *  read when it ends, so a burst of events costs at most two. A failed
- *  read, or one the app could not answer, keeps the last map and is asked
- *  once more (round 20, m15: right after a delete, under load, the list
- *  shrank to one course under "Couldn't read your courses" for over
- *  10 s). Only a window that never read the courses says it could not. */
+/** Every course's map, from the window's store (components/store/store.ts):
+ *  read once, then kept fresh by what the server pushes (a save, a course
+ *  added, renamed or deleted); the study day turning over asks again. A
+ *  failed read keeps the last map (round 20, m15: right after a delete,
+ *  under load, the list shrank to one course under "Couldn't read your
+ *  courses" for over 10 s). Only a window that never read the courses
+ *  says it could not. */
 function useStudyCourses(): StudyRead | null | "unavailable" {
-	const [courses, setCourses] = useState<StudyRead | null | "unavailable">(null);
-	const reading = useRef(false);
-	const again = useRef(false);
-	const read = useCallback(async () => {
-		if (reading.current) {
-			again.current = true;
-			return;
-		}
-		reading.current = true;
-		let retried = false;
-		do {
-			again.current = false;
-			const listing = await fetch("/api/study", { cache: "no-store" })
-				.then((res) => res.json() as Promise<StudyListing>)
-				.catch(() => null);
-			// A read an event overtook answers nothing: the next one does (a delete mid-read put its course back).
-			if (listing?.available) {
-				if (!again.current) setCourses({ courses: listing.courses, failed: listing.failed });
-			} else {
-				setCourses((prev) => (prev === null ? "unavailable" : prev));
-				if (!retried) again.current = retried = true;
-			}
-		} while (again.current);
-		reading.current = false;
-	}, []);
-	useEffect(() => void read(), [read]);
-	useServerEvent("course-changed", () => void read());
+	const { value, status } = useData(STUDY_READ);
 	// A deleted course leaves at once, on the event that flips its open lesson, not after the read (round 21, m8:
 	// its card read "Your turn" in both windows for at least 2.4 s).
 	useServerEvent("courses-changed", ({ deleted }) => {
-		if (deleted) setCourses((prev) => (prev && prev !== "unavailable" ? { ...prev, courses: prev.courses.filter((c) => c.map.workspace !== deleted) } : prev));
-		void read();
+		if (deleted) dataStore().patch(STUDY.family, (facts) => ({ ...(facts as object), order: ((facts as { order?: string[] }).order ?? []).filter((w) => w !== deleted) }));
 	});
-	useServerResync(() => void read());
-	useDayChange(() => void read());
-	return courses;
+	useDayChange(() => dataStore().refresh());
+	return useMemo(() => {
+		if (!value) return status === "failed" ? "unavailable" : null;
+		return value.available ? { courses: value.courses, failed: value.failed } : "unavailable";
+	}, [value, status]);
 }
 
 /** One stored value, kept across windows and launches. */

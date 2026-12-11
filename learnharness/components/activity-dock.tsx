@@ -6,7 +6,8 @@ import { ArrowRightIcon, BotIcon, CircleStopIcon, FileTextIcon, PenToolIcon, Pla
 import type { CallUsage, JobKind, JobRecord } from "@/src/core";
 import { isProviderKeyRefusal } from "@/src/core";
 import { courseHref } from "@/components/unit-inbox/unit-href";
-import { useServerEvent, useServerResync } from "@/components/server-events";
+import { dataStore } from "@/components/store/store";
+import { ACTIVITY_READ, useData } from "@/components/store/use-data";
 import { NavRow } from "@/components/nav/nav-row";
 import { BACKGROUND_WORDS, backgroundWorkWords } from "@/components/study-words";
 import { NavSection } from "@/components/nav/nav-section";
@@ -84,75 +85,18 @@ const ActivityContext = createContext<{ feed: ActivityFeed; refresh: () => void 
 });
 
 /**
- * THE ACTIVITY FEED, PUSH-DRIVEN (architecture S5, 2026-10-02): the
- * adaptive poll is RETIRED — the dock refetches exactly when truth moves.
- * Every cause is announced on the events channel: background-run
- * transitions (activity-changed), job writes
- * (jobs-changed — the running-jobs blobs), and channel resync (reconnect /
- * dev-restart catch-up) — plus the one client-local cause that predates
- * the channel: visibility, a tab becoming visible refetches at once.
- * Announced fetches ride a 250ms trailing debounce (event bursts); resync and visibility are immediate. A failed
- * fetch keeps the last feed (the dock never flickers to empty on a blip).
+ * THE ACTIVITY FEED, PUSHED (architecture S5, 2026-10-02; speed round, 11
+ * Dec 2026): the feed is read once into the window's store, and the server
+ * pushes it again whenever a background run or a job changes
+ * (server/projections.ts), so the dock never reads on its own. A failed
+ * read keeps the last feed (the dock never flickers to empty on a blip).
  */
 export function ActivityProvider({ children }: { children: React.ReactNode }) {
-	const [feed, setFeed] = useState<ActivityFeed>(EMPTY_FEED);
-	const [nonce, setNonce] = useState(0);
-	const refresh = useCallback(() => setNonce((n) => n + 1), []);
-	const refreshRef = useRef(refresh);
-	refreshRef.current = refresh;
-	const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-
-	useEffect(() => {
-		let alive = true;
-		void (async () => {
-			try {
-				const res = await fetch("/api/activity");
-				if (res.ok) {
-					const data = (await res.json()) as Partial<ActivityFeed>;
-					if (alive)
-						setFeed({ jobs: data.jobs ?? [], runs: data.runs ?? [] });
-				}
-			} catch {
-				// transport blip: keep the last feed, announce again next event
-			}
-		})();
-		return () => {
-			alive = false;
-		};
-	}, [nonce]);
-
-	// Announcements → one trailing fetch per burst (the S4 debounce law).
-	const scheduleAnnouncedFetch = () => {
-		if (debounceRef.current) clearTimeout(debounceRef.current);
-		debounceRef.current = setTimeout(() => {
-			debounceRef.current = undefined;
-			refreshRef.current();
-		}, 250);
-	};
-	useServerEvent("activity-changed", scheduleAnnouncedFetch);
-	useServerEvent("jobs-changed", scheduleAnnouncedFetch);
-	// Reconnect catch-up: events missed while the channel was down.
-	useServerResync(() => refreshRef.current());
-
-	// The visibility nudge: returning to the tab refetches immediately —
-	// anything missed while hidden lands at once.
-	useEffect(() => {
-		const onVisibility = () => {
-			if (document.visibilityState === "visible") setNonce((n) => n + 1);
-		};
-		document.addEventListener("visibilitychange", onVisibility);
-		return () => document.removeEventListener("visibilitychange", onVisibility);
-	}, []);
-
-	// The debounce timer never outlives the provider.
-	useEffect(
-		() => () => {
-			if (debounceRef.current) clearTimeout(debounceRef.current);
-		},
-		[],
-	);
-
-	return <ActivityContext.Provider value={{ feed, refresh }}>{children}</ActivityContext.Provider>;
+	const { value } = useData(ACTIVITY_READ);
+	const feed = useMemo<ActivityFeed>(() => (value ? { jobs: value.jobs ?? [], runs: value.runs ?? [] } : EMPTY_FEED), [value]);
+	const refresh = useCallback(() => void dataStore().load(ACTIVITY_READ), []);
+	const context = useMemo(() => ({ feed, refresh }), [feed, refresh]);
+	return <ActivityContext.Provider value={context}>{children}</ActivityContext.Provider>;
 }
 
 /** The activity feed seam for the rest of the shell: the dock's data +

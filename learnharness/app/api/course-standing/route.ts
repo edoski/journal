@@ -1,4 +1,4 @@
-import { courseStandingRead } from "@/src/server";
+import { project, projectionResponse, standingProjection } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -7,6 +7,6 @@ export const dynamic = "force-dynamic";
  *  true, standing}` (null when the engine could not be read) or 404
  *  `unknown_course`. */
 export async function GET(req: Request) {
-	const { status, body } = await courseStandingRead(new URL(req.url).searchParams.get("workspace") ?? "");
-	return Response.json(body, { status });
+	const read = await project(standingProjection(new URL(req.url).searchParams.get("workspace") ?? ""));
+	return projectionResponse(read.body, { status: read.status }, read);
 }

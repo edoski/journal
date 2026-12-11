@@ -2019,8 +2019,13 @@ describe("a lesson mounted from an old page (round 9, 2 m11: Back after Done sho
 	});
 });
 
-it("the lesson's mount reads the record whenever no turn was in flight when the page was rendered", async () => {
+it("the lesson's mount reads the record only when Back mounts the page the router cached (speed item 6)", async () => {
 	const { readFileSync } = await import("node:fs");
+	const { mountedBefore } = await import("../components/session.ts");
 	const hook = readFileSync(new URL("../components/session.ts", import.meta.url), "utf8");
-	assert.match(hook, /if \(initiallyInFlight\) void model\.resumeStream\(false\);\s*else void model\.refreshFromRecord\(\);/);
+	assert.match(hook, /if \(initiallyInFlight\) void model\.resumeStream\(false\);\s*else if \(restoredRef\.current\) void model\.refreshFromRecord\(\);/);
+	const rendered: LhMessage[] = [];
+	assert.equal(mountedBefore(rendered), false, "a page the server just rendered is the record");
+	assert.equal(mountedBefore(rendered), true, "the same page mounted again is the router's copy");
+	assert.equal(mountedBefore([]), false, "a new render brings its own seed");
 });

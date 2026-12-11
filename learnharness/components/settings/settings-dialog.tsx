@@ -40,6 +40,7 @@ import { NOTICE_WORDS } from "@/components/study-words";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { notifySettingsSaved } from "@/components/settings-signal";
+import { SETTINGS_READ, readNow } from "@/components/store/use-data";
 import { ClaudeConnectionRow } from "./claude-connection.tsx";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection } from "./appearance-section.tsx";
@@ -138,18 +139,17 @@ export function SettingsDialogBody({
 		setActive(initialSection);
 	}, [initialSection]);
 
-	// Fetch once per dialog mount. 200 {settings: null} is FIRST BOOT
-	// (no record = factory everything), not a failure — the error state is
-	// a non-200 or a network throw only.
+	// The window's record (components/store), asked for only if the window
+	// has none. {settings: null} is FIRST BOOT (no record = factory
+	// everything), not a failure: the error state is a read that failed.
 	useEffect(() => {
-		fetch("/api/settings")
-			.then((r) =>
-				r.ok ? r.json() : Promise.reject(new Error(`status ${r.status}`)),
-			)
-			.then((body: { settings: UserSettings | null }) =>
-				setRecord(body.settings ?? { version: CURRENT_SETTINGS_VERSION }),
-			)
-			.catch(() => setRecord(null));
+		let alive = true;
+		void readNow(SETTINGS_READ).then((body) => {
+			if (alive) setRecord(body ? (body.settings ?? { version: CURRENT_SETTINGS_VERSION }) : null);
+		});
+		return () => {
+			alive = false;
+		};
 	}, []);
 
 	/** ONE writer for the whole dialog: PUT the whole section, keep the

@@ -16,11 +16,12 @@ import React from "react";
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
-import { RailOpenButton, SidebarRail } from "../components/unit-inbox/sidebar-rail.tsx";
+import { SidebarRail, SidebarToggle } from "../components/unit-inbox/sidebar-rail.tsx";
 import { TopBar } from "../components/top-bar.tsx";
 import { TooltipProvider } from "../components/ui/tooltip.tsx";
 
@@ -49,9 +50,8 @@ const px = (calc: string | undefined) =>
 // zoom ladder.
 const main = read("../electron/main.cjs");
 const frame = read("../electron/window-frame.cjs");
-const lights = frame.match(/const TRAFFIC_LIGHTS = \{ x: ([\d.]+), y: ([\d.]+) \};/);
-const lightSize = Number(frame.match(/const LIGHT_SIZE = ([\d.]+);/)?.[1]);
-const [lightsX, lightsY] = [Number(lights?.[1]), Number(lights?.[2])];
+const { TRAFFIC_LIGHTS, LIGHT_SIZE: lightSize } = createRequire(import.meta.url)("../electron/window-frame.cjs") as { TRAFFIC_LIGHTS: { x: number; y: number }; LIGHT_SIZE: number };
+const [lightsX, lightsY] = [TRAFFIC_LIGHTS.x, TRAFFIC_LIGHTS.y];
 const LIGHTS_RIGHT = lightsX + 3 * lightSize + 2 * 9;
 const LIGHTS_CENTRE = lightsY + lightSize / 2;
 /** The band's centre line (`--lh-band-centre`): a browser's, then the Mac app's. */
@@ -94,7 +94,7 @@ describe("the folded sidebar", () => {
 			<AppRouterContext.Provider value={router as never}>
 				<TooltipProvider>
 					<SidebarRail pathname="/" onNewLesson={() => {}} onSettings={() => {}} />
-					<RailOpenButton shown onOpen={() => {}} />
+					<SidebarToggle open={false} macApp={false} onToggle={() => {}} />
 				</TooltipProvider>
 			</AppRouterContext.Provider>,
 		)}</body></html>`,

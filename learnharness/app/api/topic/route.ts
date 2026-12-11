@@ -1,4 +1,4 @@
-import { topicRead } from "@/src/server";
+import { project, projectionResponse, topicProjection } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -9,13 +9,6 @@ export const dynamic = "force-dynamic";
  *  plans, firstReview?}` (the engine's attempts and task days, each session's plan),
  *  400 `bad_request` or 404 `unknown_course`. */
 export async function GET(req: Request) {
-	const query = new URL(req.url).searchParams;
-	const { status, body } = await topicRead(
-		query.get("workspace") ?? "",
-		query.get("topic") ?? "",
-		query.getAll("task").filter(Boolean),
-		query.getAll("session"),
-		query.get("begun") === "1",
-	);
-	return Response.json(body, { status });
+	const read = await project(topicProjection(new URL(req.url).searchParams));
+	return projectionResponse(read.body, { status: read.status }, read);
 }

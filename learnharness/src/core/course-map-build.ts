@@ -14,6 +14,7 @@
 
 import { createHash } from "node:crypto";
 import type { ChatSummary } from "./contracts/chat.ts";
+import { MAX_ARC_TOPICS } from "./contracts/course-arcs.ts";
 import { lessonHereOf } from "./session-opening.ts";
 
 // ─── the ledger ──────────────────────────────────────────────────────────────
@@ -500,6 +501,7 @@ function arcProblems(submit: MapSubmit, view: MapCourseView, arcs: readonly stri
 		if (!arcs.includes(t.arc)) problems.push(`${t.handle} names arc "${t.arc}", which is neither an arc of the course nor in newArcs; ${listed}.`);
 		else if (t.handle in view.topics && view.topicArc[t.handle] !== t.arc) problems.push(`${t.handle} is in the course's arc "${view.topicArc[t.handle]}": leave arc out for a topic the course has, or list it under moves.`);
 	}
+	problems.push(...fullArcs(submit, view, arcs));
 	for (const m of submit.moves ?? []) {
 		if (!(m.topic in view.topics)) problems.push(`moves names "${m.topic}", which is no topic of the course; a new topic takes its arc from arc.`);
 		else if (!arcs.includes(m.arc)) problems.push(`moves puts ${m.topic} in "${m.arc}", which is no arc; ${listed}.`);
@@ -507,6 +509,31 @@ function arcProblems(submit: MapSubmit, view: MapCourseView, arcs: readonly stri
 		if (!m.reason?.trim()) problems.push(`the move of ${m.topic} has no reason.`);
 	}
 	return problems;
+}
+
+/** The arcs an answer would grow past `MAX_ARC_TOPICS`, by the new topics
+ *  it gives an arc and the moves it makes. The builder only extends: it
+ *  never re-cuts an arc, so a topic for a full arc goes to the next arc its
+ *  prerequisites allow, or is left for the engine to place (arcs.md,
+ *  "Placing a new topic"). An arc stored past the bound before it existed
+ *  only takes no new topic. */
+function fullArcs(submit: MapSubmit, view: MapCourseView, arcs: readonly string[]): string[] {
+	const before = new Map<string, number>();
+	for (const a of Object.values(view.topicArc)) before.set(a, (before.get(a) ?? 0) + 1);
+	const after = new Map(before);
+	const add = (a: string, n: number) => after.set(a, (after.get(a) ?? 0) + n);
+	for (const t of submit.topics) if (t.arc !== undefined && arcs.includes(t.arc) && !(t.handle in view.topics)) add(t.arc, 1);
+	for (const m of submit.moves ?? []) {
+		const from = view.topicArc[m.topic];
+		if (from === undefined || !arcs.includes(m.arc) || from === m.arc) continue;
+		add(from, -1);
+		add(m.arc, 1);
+	}
+	return arcs.flatMap((a) => {
+		const held = after.get(a) ?? 0;
+		if (held <= MAX_ARC_TOPICS || held <= (before.get(a) ?? 0)) return [];
+		return [`arc "${a}" would hold ${held} topics, past the ${MAX_ARC_TOPICS} an arc holds: never grow a full arc; give its new topics the next arc their prerequisites allow, or leave arc out and the engine places them there.`];
+	});
 }
 
 // ─── the merge ───────────────────────────────────────────────────────────────
