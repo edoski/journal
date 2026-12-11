@@ -28,8 +28,10 @@ function shellWindow(env: Record<string, string>, call: string, extra: Record<st
 		throttled: boolean[] = [];
 		handlers: Record<string, () => void> = {};
 		webContents = { on() {}, setWindowOpenHandler() {}, setBackgroundThrottling: (on: boolean) => void this.throttled.push(on) };
+		// As Electron's: a promise, rejected when a later load cuts it short.
 		loadURL(url: string) {
 			this.urls.push(decodeURIComponent(url));
+			return Promise.resolve();
 		}
 		once(event: string, handler: () => void) {
 			this.handlers[event] = handler;

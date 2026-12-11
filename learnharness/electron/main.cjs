@@ -269,7 +269,8 @@ function createWindow(url, { until } = {}) {
 	// Opening line at once, the app's page once the server is up (it holds
 	// the Opening line on screen until it paints over it).
 	if (until) {
-		void win.loadURL(openingPage(`Opening ${PRODUCT_NAME}…`));
+		// The app's page cuts this load short: its rejection is expected.
+		win.loadURL(openingPage(`Opening ${PRODUCT_NAME}…`)).catch(() => {});
 		until.then(() => {
 			if (!win.isDestroyed()) void win.loadURL(url);
 		}, () => {});
@@ -491,13 +492,19 @@ async function main() {
 	// The server starts while the window opens: its page waits for the
 	// server, the window does not.
 	let serverUp;
+	/** Whether the server answered: a window opened after it (the Dock's
+	 *  reopen) loads the app at once, with no Opening line. */
+	let up = Boolean(devUrl);
 	if (!devUrl) {
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}`);
 		const server = await startServer(new URL(url).port);
 		serverUp = waitForServer(server, url);
 		serverUp.then(
-			() => log(`server up: ${url}`),
+			() => {
+				up = true;
+				log(`server up: ${url}`);
+			},
 			(err) => {
 				log(`server failed: ${err.message}`);
 				dialog.showErrorBox("Could not open the app", err.message);
@@ -532,7 +539,7 @@ async function main() {
 		const target = SIDEBAR_AUTOCLOSE;
 		if (width < target) win.setBounds({ x, y, width: target, height });
 	});
-	reopenWindow = () => createWindow(url, { until: serverUp });
+	reopenWindow = () => createWindow(url, up ? {} : { until: serverUp });
 	installNotices(url);
 	app.on("activate", () => {
 		if (BrowserWindow.getAllWindows().length === 0) reopenWindow();
