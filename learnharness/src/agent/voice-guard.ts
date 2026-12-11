@@ -1047,8 +1047,10 @@ function rowLabel(text: string): VoiceBreak[] {
 
 /** "Now <title>:" opening a sentence, a title used as a heading before the
  *  question (round 21, m13: "Now Inclusion-exclusion principle: a whole
- *  number is chosen…"). The move between topics is its own sentence. */
-const NOW_HEADING = /(?<=^|[.!?]\s+)Now\s+(?:your\s+)?[A-Z][^:.!?\n$]{0,80}:/m;
+ *  number is chosen…"). The move between topics is its own sentence. A
+ *  sentence of his tutor's own ("Now I want you to compute:") is teaching,
+ *  not a heading. */
+const NOW_HEADING = /(?<=^|[.!?]\s+)Now\s+(?:your\s+)?(?!I\b)[A-Z][^:.!?\n$]{0,80}:/m;
 
 function nowHeading(text: string): VoiceBreak[] {
 	const heading = NOW_HEADING.exec(text);

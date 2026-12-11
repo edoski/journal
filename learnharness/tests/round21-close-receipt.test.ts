@@ -286,6 +286,9 @@ describe("the move between topics is its own sentence (round 21, m13)", () => {
 		assert.ok(rules(guard(), send("Now your Binomial distribution review: three coins.")).includes("now-heading"));
 		assert.ok(!rules(guard(), recall("Next, inclusion-exclusion. A whole number is chosen from 1 to 100. What is the chance it is divisible by 2 or 5?")).includes("now-heading"));
 		assert.ok(!rules(guard(), send("Now look at the second row: it is twice the first.")).includes("now-heading"), "a sentence opening on Now and a verb is no heading");
+		for (const teaching of ["Now I want you to compute one thing: the chance of a six.", "Now I'll ask the other way round: which events are independent?"]) {
+			assert.ok(!rules(guard(), send(teaching)).includes("now-heading"), `the tutor's own sentence is teaching: ${teaching}`);
+		}
 	});
 	it("the course prompt asks for a sentence of its own", () => {
 		assert.doesNotMatch(courseRecordPrompt("prober", { arcs: false }), /\("Now Invertible matrices: …"\)\./);
