@@ -18,14 +18,14 @@ const electron = /** @type {string} */ (createRequire(import.meta.url)("electron
 const virtualDisplay = (show) => process.platform === "linux" && !show;
 
 /**
- * @param {{ url: string, cdp?: number, width?: number, height?: number, lights?: boolean, show?: boolean,
+ * @param {{ url: string, cdp?: number, control?: number, width?: number, height?: number, lights?: boolean, show?: boolean,
  *           userData?: string, env?: Record<string, string> }} options
- *   `url`: the server the window loads; `cdp`: the DevTools port (0: any free one);
+ *   `url`: the server the window loads; `cdp`: the DevTools port (0: any free one); `control`: the control channel's (0: any);
  *   `width`/`height`: the window's content size in points (Edo's 1512×949: his 1512×982 screen less the menu bar);
  *   `lights`: draw the traffic lights' stand-in (on Linux, and in screenshots, where the real ones never appear);
  *   `show`: put the window on screen, for a developer's own look; `userData`: a scratch folder (a new one by default).
  */
-export async function launchShell({ url, cdp = 0, width = 1512, height = 949, lights = process.platform !== "darwin", show = false, userData, env = {} }) {
+export async function launchShell({ url, cdp = 0, control = 0, width = 1512, height = 949, lights = process.platform !== "darwin", show = false, userData, env = {} }) {
 	const scratch = userData ?? mkdtempSync(path.join(tmpdir(), "lh-desktop-"));
 	const args = [path.join(here, "shell.cjs"), `--remote-debugging-port=${cdp}`];
 	if (process.platform === "linux") args.push("--no-sandbox");
@@ -40,18 +40,21 @@ export async function launchShell({ url, cdp = 0, width = 1512, height = 949, li
 			LH_DRIVER_SIZE: `${width}x${height}`,
 			LH_DRIVER_LIGHTS: lights ? "1" : "0",
 			LH_DRIVER_SHOW: show ? "1" : "0",
-			LH_DRIVER_CONTROL: "0",
+			LH_DRIVER_CONTROL: String(control),
 		},
 		stdio: ["ignore", "pipe", "pipe"],
 		detached: true,
 	});
 	let log = "";
+	/** @type {Promise<number | null>} The shell's exit code, once it exits. */
+	const exited = new Promise((done) => child.once("exit", (code) => done(code)));
 	const ready = await new Promise((resolve, reject) => {
 		let devtools = null;
 		let window = null;
 		const settle = () => devtools && window && resolve({ devtools, ...window });
 		const read = (chunk) => {
-			log += chunk;
+			// The shell logs for as long as it runs: keep its tail, for the errors below.
+			log = (log + chunk).slice(-20_000);
 			const port = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//.exec(log)?.[1];
 			if (port) devtools = Number(port);
 			const line = /LH_DRIVER_READY (\{.*\})\n/.exec(log)?.[1];
@@ -79,6 +82,7 @@ export async function launchShell({ url, cdp = 0, width = 1512, height = 949, li
 		browser,
 		cdp: ready.devtools,
 		control: ready.control,
+		exited,
 		/** The window's content size, zoom and the lights' box (from the window's settings). */
 		state: () => call("GET", "/state"),
 		/** Resizes the window's content, as dragging its edge does. */
