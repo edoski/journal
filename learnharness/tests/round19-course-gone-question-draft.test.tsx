@@ -12,6 +12,7 @@ import React, { act } from "react";
 import { dom } from "./helpers/radix-dom.ts";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { forgetDataStore } from "../components/store/store.ts";
 
 function memoryStorage(): Storage {
 	const kept = new Map<string, string>();
@@ -62,6 +63,8 @@ afterEach(async () => {
 	host = null;
 	globalThis.fetch = originalFetch;
 	localStorage.clear();
+	// Each test is a new window: it holds no course list from the one before.
+	forgetDataStore();
 });
 
 const settle = () => act(async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); });
