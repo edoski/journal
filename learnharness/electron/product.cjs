@@ -23,4 +23,20 @@ function nameApp(app, env) {
 	app.setPath("userData", env.LH_DEV_URL ? `${folder}-dev` : folder);
 }
 
-module.exports = { PRODUCT_NAME, DATA_FOLDER, nameApp };
+/** Node's compile cache in the userData folder (T3 Code's compileCache.ts):
+ *  the shell's own modules and the server it starts (NODE_COMPILE_CACHE)
+ *  compile once, and every later launch reads their code from the cache.
+ *  On the box the server's first page took 1.3 s, a third of it compiling.
+ *  Turns it on for this process and returns the folder; call it once the
+ *  userData folder is named. */
+function compileCache(app) {
+	const folder = path.join(app.getPath("userData"), "compile-cache");
+	try {
+		require("node:module").enableCompileCache?.(folder);
+	} catch {
+		/* no cache: every launch compiles, as before */
+	}
+	return folder;
+}
+
+module.exports = { PRODUCT_NAME, DATA_FOLDER, nameApp, compileCache };

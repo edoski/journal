@@ -23,7 +23,7 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain, powerMonitor, session, shell } = require("electron");
 const { waitForServer } = require("./server-ready.cjs");
 const { desktopAPIHeaders } = require("./desktop-api.cjs");
-const { TRAFFIC_LIGHTS, LIGHT_SIZE, WINDOW_FRAME } = require("./window-frame.cjs");
+const { TRAFFIC_LIGHTS, LIGHT_SIZE, WINDOW_FRAME, openingPage } = require("./window-frame.cjs");
 const { randomBytes } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
@@ -34,7 +34,7 @@ const path = require("node:path");
 // renderer owns the number; this is the IPC widen target).
 const SIDEBAR_AUTOCLOSE = 928;
 
-const { PRODUCT_NAME, nameApp } = require("./product.cjs");
+const { PRODUCT_NAME, nameApp, compileCache } = require("./product.cjs");
 
 // APP NAME → userData (owner, 2026-10-10; renamed Chiron 2026-11-19): the
 // menu says PRODUCT_NAME, while the Application Support dir stays exactly
@@ -44,6 +44,7 @@ const { PRODUCT_NAME, nameApp } = require("./product.cjs");
 // The packaged app ignores LH_USER_DATA_DIR, the launcher's test override.
 nameApp(app, app.isPackaged ? { LH_DEV_URL: process.env.LH_DEV_URL } : process.env);
 const DATA_DIR = () => path.join(app.getPath("userData"), "data");
+const COMPILE_CACHE = compileCache(app);
 
 /** The packaged standalone server (extraResources → Resources/server).
  *  In dev LH_DEV_URL short-circuits everything: no spawn, no packaging —
@@ -174,6 +175,7 @@ function startServer(port) {
 					LH_DATA_DIR: DATA_DIR(),
 					LH_DESKTOP_SERVER: "1",
 					LH_DESKTOP_API_SECRET: desktopAPISecret,
+					NODE_COMPILE_CACHE: COMPILE_CACHE,
 				},
 				stdio: ["ignore", "pipe", "pipe"],
 			},
@@ -210,7 +212,7 @@ function killServer() {
  *    (Electron auto-approves by default, we do not);
  *  - will-navigate pinned to the app origin; window.open always denied —
  *    external links go to the real browser via shell.openExternal. */
-function createWindow(url) {
+function createWindow(url, { until } = {}) {
 	const win = new BrowserWindow({
 		...WINDOW_FRAME,
 		title: PRODUCT_NAME,
@@ -221,6 +223,9 @@ function createWindow(url) {
 			preload: path.join(__dirname, "preload.cjs"),
 			// The lights' centre, for the renderer's --lh-lights-centre.
 			additionalArguments: [`--lh-lights-centre=${TRAFFIC_LIGHTS.y + LIGHT_SIZE / 2}`],
+			// A hidden renderer is throttled, which stalls its first paint
+			// (T3 Code's DesktopWindow.ts): on until the window first shows.
+			backgroundThrottling: false,
 		},
 		// The same treatment as the frame's background for first paint:
 		// the window appears only once the page has actually rendered.
@@ -260,7 +265,15 @@ function createWindow(url) {
 		return { action: "deny" };
 	});
 
-	void win.loadURL(url);
+	// The window paints before the server answers: its frame and the
+	// Opening line at once, the app's page once the server is up (it holds
+	// the Opening line on screen until it paints over it).
+	if (until) {
+		void win.loadURL(openingPage(`Opening ${PRODUCT_NAME}…`));
+		until.then(() => {
+			if (!win.isDestroyed()) void win.loadURL(url);
+		}, () => {});
+	} else void win.loadURL(url);
 	// Zoom truth reaches the renderer for EVERY load (reload, nav): the
 	// renderer's --lh-zoom must never go stale. The fallback catcher below
 	// covers ⌘= / layout variants the menu's ⌘Plus may not claim — menu-
@@ -279,6 +292,7 @@ function createWindow(url) {
 	});
 
 	win.once("ready-to-show", () => win.show());
+	win.once("show", () => win.webContents.setBackgroundThrottling(true));
 	return win;
 }
 
@@ -474,12 +488,22 @@ async function main() {
 			callback({ requestHeaders: desktopAPIHeaders(details, ownedOrigin, desktopAPISecret, [...trustedAppWindows]) });
 		});
 	}
+	// The server starts while the window opens: its page waits for the
+	// server, the window does not.
+	let serverUp;
 	if (!devUrl) {
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}`);
 		const server = await startServer(new URL(url).port);
-		await waitForServer(server, url);
-		log(`server up: ${url}`);
+		serverUp = waitForServer(server, url);
+		serverUp.then(
+			() => log(`server up: ${url}`),
+			(err) => {
+				log(`server failed: ${err.message}`);
+				dialog.showErrorBox("Could not open the app", err.message);
+				app.exit(1);
+			},
+		);
 	} else {
 		log(`dev mode: ${devUrl}`);
 	}
@@ -508,11 +532,11 @@ async function main() {
 		const target = SIDEBAR_AUTOCLOSE;
 		if (width < target) win.setBounds({ x, y, width: target, height });
 	});
-	reopenWindow = () => createWindow(url);
+	reopenWindow = () => createWindow(url, { until: serverUp });
 	installNotices(url);
 	app.on("activate", () => {
 		if (BrowserWindow.getAllWindows().length === 0) reopenWindow();
 	});
-	createWindow(url);
+	createWindow(url, { until: serverUp });
 	log(`window open: ${url}`);
 }

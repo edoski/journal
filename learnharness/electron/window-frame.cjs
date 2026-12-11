@@ -37,4 +37,16 @@ const WINDOW_FRAME = {
 	minHeight: 600,
 };
 
-module.exports = { TRAFFIC_LIGHTS, LIGHT_SIZE, WINDOW_FRAME };
+/** The window's first page, painted the moment Electron is ready: the app's
+ *  frame and background with one quiet line ("Opening Chiron…"), until the
+ *  app's own page paints over it. A data URL, so it waits on nothing. */
+function openingPage(line) {
+	return `data:text/html;charset=utf-8,${encodeURIComponent(
+		`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">` +
+			`<style>html{color-scheme:dark}body{margin:0;height:100vh;display:grid;place-items:center;background:${WINDOW_FRAME.backgroundColor};` +
+			`color:#a1a1a1;font:13px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;cursor:default;-webkit-user-select:none;-webkit-app-region:drag}</style>` +
+			`<body>${line}</body>`,
+	)}`;
+}
+
+module.exports = { TRAFFIC_LIGHTS, LIGHT_SIZE, WINDOW_FRAME, openingPage };
