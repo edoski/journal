@@ -74,3 +74,17 @@ proc = "shell"
 cwd = "learnharness"
 run = ["node", "scripts/desktop-shell.mjs", "--url", "http://127.0.0.1:${port.server}", "--cdp", "${port.cdp}", "--user-data", "${dir.electron}"]
 ready = "http:cdp/json/version"
+
+# The app's whole suite and the engine's gate may run on whichever machine runs them best now, this one or a peer the
+# machine config names (lease's docs/placement.md): `lease run -- npm test` from learnharness/, and
+# `lease run -- .venv/bin/python tools/check.py learning` from the root. --place here keeps one on this machine. The peer
+# reads its own demo seed and the journal checkout's .venv in its home, as this machine does.
+[place.app-test]
+match = "npm test"
+tools = { node = "24." }
+prepare = "ln -sfn \"$HOME/dev/python/journal/.venv\" ../.venv && { [ \"$(cat node_modules/.lease-prepared 2>/dev/null)\" = \"$(git hash-object package-lock.json)\" ] || { npm ci --prefer-offline --no-audit --no-fund && node node_modules/esbuild/install.js && git hash-object package-lock.json > node_modules/.lease-prepared; }; }"
+
+[place.engine-check]
+match = "python tools/check.py learning"
+tools = { node = "24." }
+prepare = "ln -sfn \"$HOME/dev/python/journal/.venv\" .venv && ( cd learnharness && { [ \"$(cat node_modules/.lease-prepared 2>/dev/null)\" = \"$(git hash-object package-lock.json)\" ] || { npm ci --prefer-offline --no-audit --no-fund && node node_modules/esbuild/install.js && git hash-object package-lock.json > node_modules/.lease-prepared; }; } )"
