@@ -57,6 +57,8 @@ import {
 	type KindVerdict,
 } from "../src/core/arc-pass.ts";
 import { duplicateOf, type ViewTopic } from "../src/core/course-map-build.ts";
+import { MAX_ARC_TOPICS } from "../src/core/contracts/course-arcs.ts";
+import { ARC_CUT_DOCTRINE, composeDoctrine } from "../src/agent/prompt-segments.ts";
 import { createArcPass, type TranscriptEntry } from "../src/agent/subagents/arc-former.ts";
 import { createMaterialTools, measureMaterial } from "../src/agent/tools/material.ts";
 import { mapRuns } from "../src/agent/subagents/course-map-builder.ts";
@@ -339,6 +341,18 @@ describe("the cut's shape rules", () => {
 
 	it("takes a cut that homes every topic once in at least two arcs", () => {
 		assert.equal(arcPassProblems(good, view(CALC)), null);
+	});
+
+	it("splits an arc past MAX_ARC_TOPICS along its ideas, and the bound is the engine's (Edo, 11 Dec 2026: arcs of dozens of lessons)", () => {
+		const many = Object.fromEntries(Array.from({ length: MAX_ARC_TOPICS + 1 }, (_, i) => [`t${i}`, topic(`Topic ${String.fromCharCode(97 + i)}`)]));
+		const handles = Object.keys(many);
+		const one = (n: number): ArcSubmit => ({ arcs: [arc("first", "First idea", handles.slice(0, n)), arc("second", "Second idea", handles.slice(n))], basis: "the book's chapters" });
+		assert.equal(arcPassProblems(one(2), view(many)), null, `${MAX_ARC_TOPICS - 1} and 2 topics: within the bound`);
+		const big: ArcSubmit = { arcs: [arc("first", "First idea", handles), arc("second", "Second idea", ["solo"], { single: "its own chapter" })], basis: "the book's chapters" };
+		assert.match(arcPassProblems(big, view({ ...many, solo: topic("Solo") }))!, new RegExp(`arc "first" holds ${MAX_ARC_TOPICS + 1} topics, past the ${MAX_ARC_TOPICS} an arc holds \\(Arc size\\): split it`));
+		const engine = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "learning", "arc_rules.py"), "utf-8");
+		assert.equal(Number(/^MAX_ARC_TOPICS = (\d+)$/m.exec(engine)?.[1]), MAX_ARC_TOPICS, "the app's bound is the engine's one constant");
+		assert.match(composeDoctrine(ARC_CUT_DOCTRINE), /## Arc size/, "the cut reads the bound and its reason");
 	});
 
 	it("withdraws only a need this pass added or proposed, with a reason, and the cut then need not hold it", () => {

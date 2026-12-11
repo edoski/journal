@@ -43,7 +43,7 @@ const ARC_PATHS: ReadonlyArray<{ name: string; prompt: (dir?: string) => string;
 	{ name: "practice", prompt: (dir) => courseRecordPrompt("practice", ARCS, dir), sections: [...RECORD, "Teaching with arcs"] },
 	{ name: "course map builder", prompt: (dir) => courseMapDoctrine(ARCS, dir), sections: RECORD },
 	{ name: "lesson digest", prompt: (dir) => digestSystemPrompt(ARCS, dir), sections: ["Placing a new topic"] },
-	{ name: "arc cut", prompt: (dir) => composeDoctrine(ARC_CUT_DOCTRINE, dir), sections: ["What an arc is", "Forming arcs"] },
+	{ name: "arc cut", prompt: (dir) => composeDoctrine(ARC_CUT_DOCTRINE, dir), sections: ["What an arc is", "Arc size", "Forming arcs"] },
 	{ name: "arc edges", prompt: (dir) => composeDoctrine(ARC_EDGES_DOCTRINE, dir), sections: [] },
 ];
 /** A section's sentences long enough to identify it, never its heading. */

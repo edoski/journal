@@ -24,6 +24,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { MAX_ARC_TOPICS } from "./contracts/course-arcs.ts";
 import { sameName, validHandle, type MapCourseView, type MapRef } from "./course-map-build.ts";
 import { studyDay } from "./day-words.ts";
 
@@ -771,6 +772,9 @@ export function arcPassProblems(submit: ArcSubmit, given: ArcPassView): string |
 		if (a.topics.length === 0) problems.push(`arc "${a.handle}" holds no topic.`);
 		else if (a.topics.every((t) => view.topics[t]?.excluded)) {
 			problems.push(`arc "${a.handle}" holds only topics no exam examines, so it would be hidden: put them in the arc whose question they extend.`);
+		}
+		if (a.topics.length > MAX_ARC_TOPICS) {
+			problems.push(`arc "${a.handle}" holds ${a.topics.length} topics, past the ${MAX_ARC_TOPICS} an arc holds (Arc size): split it at the boundary between its ideas that the material marks, into consecutive arcs of ${MAX_ARC_TOPICS} or fewer that each answer their own question and carry their own name, in the material's order; each cites the unit with shares.`);
 		}
 		if (a.topics.length === 1 && !a.single?.trim()) {
 			problems.push(`arc "${a.handle}" holds one topic: merge it with the neighbour whose question it serves, or say in single why it stands alone (the edge-case rule).`);
