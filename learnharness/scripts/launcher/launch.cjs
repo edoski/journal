@@ -36,6 +36,10 @@ const LOG_DIR = process.env.LH_LAUNCH_LOGS || path.join(os.homedir(), "Library",
 /** Stops this launch's server; set once it starts. */
 let stopServer = () => {};
 
+/** The commands `run` has going: quitting stops them, so a build cut short
+ *  never runs on past the app, nor beside the next launch's. */
+const running = new Set();
+
 /** Starts the launch and returns at once; the promise settles when the shell
  *  is loaded, the .app is being rebuilt, or the launch failed and said why. */
 function launch({ checkout, bundle }) {
@@ -55,11 +59,15 @@ function launch({ checkout, bundle }) {
 	process.env.LH_DEV_URL = url;
 	nameApp(app, process.env);
 	const waiting = updatingWindow();
+	app.once("will-quit", () => {
+		for (const child of running) child.kill();
+	});
 	return start({ checkout, bundle, appDir, url, log, notify, notices, waiting }).catch((error) => fail(error.message, log, notices));
 }
 
 async function start({ checkout, bundle, appDir, url, log, notify, notices, waiting }) {
 	const env = await shellEnvironment(log);
+	await restoreNextEnv(appDir, env, log);
 	const update = await updateCheckout(checkout, { env, log });
 	if (update.skipped) notify(`Opened without updating: ${update.skipped}.`);
 	else log(update.updated ? `updated ${update.from} -> ${update.to}` : "already on origin/main");
@@ -168,10 +176,12 @@ function run(command, args, cwd, env, log) {
 	const out = fs.openSync(path.join(LOG_DIR, "launcher.log"), "a");
 	return new Promise((resolve, reject) => {
 		const child = spawn(command, args, { cwd, env, stdio: ["ignore", out, out], timeout: 15 * 60_000 });
+		running.add(child);
 		let error = null;
 		child.once("error", (spawnError) => (error = spawnError));
 		// 'close' always comes, after 'exit' or after a failed spawn's 'error'.
 		child.once("close", (code, signal) => {
+			running.delete(child);
 			fs.closeSync(out);
 			const failure = error?.message ?? (code === 0 ? null : signal ? `signal ${signal}` : `exit ${code}`);
 			if (failure) reject(new Error(`${command} ${args.join(" ")} failed (${failure}). See ${LOG_DIR}`));
@@ -209,22 +219,44 @@ async function reinstallStaleBundle({ appDir, checkout, bundle, name, env, log }
 	return true;
 }
 
-/** The app's source as git would commit it, tracked edits and new files
- *  included and ignored ones (node_modules, .next, data) left out: the tree
- *  `git write-tree` names for learnharness/ in a scratch copy of the index.
- *  Null when git can't say. */
+/** The engine's tutor references, which the build copies into the server
+ *  (scripts/build-server.mjs), relative to the checkout. */
+const TUTOR_REFERENCES = path.join("learning", "skills", "tutor", "references");
+
+/** The source the build is made from as git would commit it, tracked edits
+ *  and new files included and ignored ones (node_modules, .next, data) left
+ *  out: the trees `git write-tree` names for learnharness/ and for the tutor
+ *  references the build copies in, in a scratch copy of the index. Null
+ *  when git can't say. */
 async function sourceKey(appDir, env) {
 	const git = (args, index) => capture("git", args, { cwd: appDir, env: index ? { ...env, GIT_INDEX_FILE: index } : env, timeout: 60_000 });
 	const real = (await git(["rev-parse", "--path-format=absolute", "--git-path", "index"]))?.trim();
 	if (!real) return null;
 	const index = path.join(os.tmpdir(), `lh-launch-index-${process.pid}`);
+	const references = fs.existsSync(path.join(path.dirname(appDir), TUTOR_REFERENCES)) ? path.join("..", TUTOR_REFERENCES) : null;
 	try {
 		if (fs.existsSync(real)) fs.copyFileSync(real, index);
-		if ((await git(["add", "--all", "--", "."], index)) === null) return null;
-		return (await git(["write-tree", `--prefix=${path.basename(appDir)}/`], index))?.trim() || null;
+		if ((await git(["add", "--all", "--", ".", ...(references ? [references] : [])], index)) === null) return null;
+		const trees = [`${path.basename(appDir)}/`, ...(references ? [`${TUTOR_REFERENCES.split(path.sep).join("/")}/`] : [])];
+		const keys = [];
+		for (const prefix of trees) {
+			const tree = (await git(["write-tree", `--prefix=${prefix}`], index))?.trim();
+			if (!tree) return null;
+			keys.push(tree);
+		}
+		return keys.join(" ");
 	} finally {
 		fs.rmSync(index, { force: true });
 	}
+}
+
+/** A build cut short (the app quit while it ran) leaves next-env.d.ts
+ *  pointed at the build's types: put back the committed one, or the
+ *  checkout reads as changed and every later update is skipped. */
+async function restoreNextEnv(appDir, env, log) {
+	const git = (...args) => capture("git", args, { cwd: appDir, env, timeout: 60_000 });
+	if ((await git("diff", "--quiet", "--", "next-env.d.ts")) !== null) return;
+	if ((await git("checkout", "--", "next-env.d.ts")) !== null) log("put back the committed next-env.d.ts a build cut short had changed");
 }
 
 /** Builds the production server when the app's source differs from the

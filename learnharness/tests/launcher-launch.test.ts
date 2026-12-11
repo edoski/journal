@@ -46,6 +46,16 @@ const appDir = path.join(checkout, "learnharness");
 const bin = path.join(scratch, "bin");
 const marks = path.join(scratch, "marks");
 const logs = path.join(scratch, "logs");
+const upstream = path.join(scratch, "upstream");
+const references = "learning/skills/tutor/references/teaching.md";
+
+/** origin's main gains a commit that changes one file. */
+function pushToOrigin(file: string, content: string) {
+	write(path.join(upstream, file), content);
+	git(upstream, "add", ".");
+	git(upstream, "commit", "-qm", `change ${file}`);
+	git(upstream, "push", "-q", "origin", "main");
+}
 
 /** origin's main is one commit ahead of the checkout: that commit brings the
  *  shell, so a loaded shell proves the update ran first. The app ignores
@@ -53,11 +63,11 @@ const logs = path.join(scratch, "logs");
 function checkoutBehindOrigin() {
 	const origin = path.join(scratch, "origin.git");
 	git(scratch, "init", "-q", "--bare", "-b", "main", origin);
-	const upstream = path.join(scratch, "upstream");
 	git(scratch, "clone", "-q", origin, upstream);
 	write(path.join(upstream, "learnharness/package-lock.json"), "{}\n");
 	write(path.join(upstream, "learnharness/.gitignore"), "node_modules/\ndata/\n.next/\n");
 	write(path.join(upstream, "learnharness/next-env.d.ts"), "as committed\n");
+	write(path.join(upstream, references), "doctrine\n");
 	write(path.join(upstream, "learnharness/scripts/build-server.mjs"), `import fs from "node:fs";\nfs.appendFileSync(${JSON.stringify(`${marks}/build-server`)}, "ran\\n");\n`);
 	git(upstream, "add", ".");
 	git(upstream, "commit", "-qm", "app");
@@ -277,5 +287,21 @@ describe("the launcher", () => {
 		const { updating } = await launchOnce();
 		assert.deepEqual(lines(path.join(marks, "next")), ["build", "build"], "the new file was built");
 		assert.ok(updating.urls.some((url) => url.includes("Updating Chiron…")), "a build says Updating");
+	});
+
+	it("builds again after an update that changes only the tutor references the build copies in", async () => {
+		pushToOrigin(references, "doctrine, revised\n");
+		await launchOnce();
+		assert.equal(fs.readFileSync(path.join(checkout, references), "utf8"), "doctrine, revised\n", "the update pulled it");
+		assert.deepEqual(lines(path.join(marks, "next")), ["build", "build", "build"], "the server was built with the new references");
+	});
+
+	it("after a build cut short by a quit, puts back next-env.d.ts, so the next update still runs", async () => {
+		fs.writeFileSync(path.join(appDir, "next-env.d.ts"), "pointed at the build's types\n");
+		pushToOrigin("learnharness/app/later.tsx", "export {};\n");
+		await launchOnce();
+		assert.equal(git(checkout, "rev-parse", "HEAD"), git(upstream, "rev-parse", "HEAD"), "the checkout updated to origin's main");
+		assert.equal(fs.readFileSync(path.join(appDir, "next-env.d.ts"), "utf8"), "as committed\n");
+		assert.equal(git(checkout, "status", "--porcelain", "--untracked-files=no"), "", "the checkout stays clean");
 	});
 });
