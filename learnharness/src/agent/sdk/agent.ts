@@ -47,6 +47,10 @@ export interface SdkAgentConfig {
 	/** Reads each call as it finishes streaming, before any view sees it
 	 *  (the voice guard, voice-guard.ts). */
 	screen?: (call: ToolCall, reply: AssistantMessage) => void;
+	/** Reads a call while its arguments stream (their raw JSON so far):
+	 *  it may set the arguments every view draws until the call finishes
+	 *  (the voice guard shows a message's start, voice-guard.ts `preview`). */
+	preview?: (call: ToolCall, raw: string, reply: AssistantMessage) => void;
 	/** Reads each reply as it ends, before the record keeps it or a view
 	 *  draws it (the voice guard poses a question it kept under the rewrite
 	 *  it waited for). */
@@ -390,6 +394,7 @@ export class SdkAgent {
 		// the record and every view read the reply before what it called.
 		const held: (() => void)[] = [];
 		const afterReply = (fn: () => void) => { if (stream && !stream.finished) held.push(fn); else fn(); };
+		const streamed = new WeakMap<ToolCall, string>();
 		const endStream = (events: AssistantMessageEvent[]) => {
 			if (!stream) return;
 			for (const event of events) {
@@ -405,6 +410,14 @@ export class SdkAgent {
 					}
 					for (const fn of held.splice(0)) fn();
 				} else {
+					if (event.type === "toolcall_delta" && this.config.preview) {
+						const block = stream.message.content[event.contentIndex];
+						if (block?.type === "toolCall") {
+							const raw = (streamed.get(block) ?? "") + event.delta;
+							streamed.set(block, raw);
+							this.config.preview(block, raw, stream.message);
+						}
+					}
 					if (event.type === "toolcall_end") {
 						this.config.screen?.(event.toolCall, stream.message);
 						calls.set(event.toolCall.id, { call: event.toolCall, assistant: stream.message });

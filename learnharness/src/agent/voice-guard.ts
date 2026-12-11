@@ -40,6 +40,7 @@ import { normalizeQuestionType, PREDICT_RULE } from "../core/question-core.ts";
 import { sameQuestionKey } from "../core/shown-help.ts";
 import { parseQuestionInput } from "../core/tool-parts.ts";
 import { parseMermaidPlan } from "./tools/mermaid-plan.ts";
+import { streamedMessage, wholeSentences } from "./streamed-message.ts";
 import { withSaved, type CloseReceipt } from "../core/close-receipt.ts";
 import { answeredQuestionsOf, GRADED_QUESTION_TOOLS, HIS_MESSAGE, isRealAnswer, nativeInputCause, opensTurn, PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL, probeOpeningText, savedQuestionsOf, SEND_TO_USER_TOOL, UNGRADED_ANSWER, failedOutputCallIds, sendToUserText, type LhMessage } from "../core/native-messages.ts";
 import { DOUBT, adviceSentences, closeBreaks, closeMissing, SENTENCE_BUDGETS, sentenceLoad, pointsBack, afterQuestion, creditedLetter, asksAreHis, reasonAskedTwice, recordConfidenceWord, recordMarkWords, clausesOf, closingMoral, compoundAsk, echoOf, heavySentences, leavesAWayOn, narratedConfidence, problemAdvice, questionBelow, restatingCallout, reusedLetter, repeatedAdvice, repeatedPoint, restatesWithoutReason, SENTENCE_WORDS, sentences, voiceBreaks, type TurnKind, type VoiceBreak, type VoiceRule } from "../core/voice-check.ts";
@@ -871,6 +872,35 @@ function halfAnswerUnplaced(text: string): string | null {
 	return sentences(text).map((s) => s.trim()).find((s) => /\bhalf(?:-finished)? answer\b/i.test(s) && (/\bthere\b/i.test(s) || !/\b(?:lesson|review|sheet|practice)\b/i.test(s))) ?? null;
 }
 
+type MessageGate =
+	| { refuse: null }
+	| { refuse: "after-probe" | "duplicate" | "after-asking" | "after-stop" | "ruling-said" | "after-refused" }
+	| { refuse: "voice"; breaks: VoiceBreak[]; kind: TurnKind | undefined };
+
+/** A message's rewrite after the start he read: one message, read whole. */
+const joinedTo = (read: string, rest: string): string => (/^\s*\n/.test(rest) ? `${read}${rest}` : `${read} ${rest.trimStart()}`);
+
+/** A refusal of a message he read the start of: the start stays, and the
+ *  rewrite is only its rest. Not an error, so every view keeps the start. */
+function cutAfter(read: string, refused: AgentToolResult<unknown>): AgentToolResult<unknown> {
+	const why = refused.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+	const text = [
+		`He read the start of this message as it streamed, and it stays as he read it: "${read}". Only the rest was not shown.`,
+		why.replace(/^Not shown to him: this message breaks the voice\.\n/, "The rest breaks the voice:\n").replace(/^Send it again with send_to_user, rewritten to fix only these,.*$/m, CONTINUE_AFTER_READ),
+	].join("\n");
+	return { content: [{ type: "text", text }], isError: false, details: { ...(refused.details as object), cut: true, read } };
+}
+
+/** A message whose start he read was as long as a message may be: that
+ *  start is the message, and the rest is dropped. */
+const FILLED = (read: string): AgentToolResult<unknown> => ({
+	content: [{ type: "text", text: `He read the start of this message as it streamed: "${read}". That is as long as this message may be, so the rest was not shown. Repeat nothing he read; if the rest had something he needs, send it as a message of its own.` }],
+	isError: false,
+	details: { withheld: "length", cut: true, read },
+});
+
+const CONTINUE_AFTER_READ = "Send only what follows that start with send_to_user, rewritten to fix only these: never what he already read, and say nothing about the change.";
+
 /** The refusal the tutor reads: what broke and how to send it again. The
  *  details keep the refused text for the record. */
 function refusal(family: Family, tool: string, text: string, breaks: VoiceBreak[], kind: TurnKind | undefined): AgentToolResult<unknown> {
@@ -981,6 +1011,7 @@ const PLAIN_OWED = (tool: string): AgentToolResult<unknown> => ({
 /** What the tutor reads when its turn would end with nothing shown: the
  *  ordinary text it wrote, or a message refused and never rewritten. */
 const PLAIN_TEXT_NOTE = "Not shown to him: he never sees ordinary text, only what you send with send_to_user. Send your reply to him with send_to_user now, with nothing else.";
+const CONTINUATION_NOTE = "He read only the start of your last message: its rest was refused and you sent no rewrite. Send the rest, rewritten, with send_to_user now.";
 const OWED_NOTE = "Not shown to him: your message was refused and you sent no rewrite, so he has nothing to read. Send the rewritten message with send_to_user now.";
 /** The same, once something after the message was kept or ran: words that
  *  had nothing for him may be dropped (a narrated handoff). */
@@ -1251,6 +1282,13 @@ export class VoiceGuard {
 	private concluded = false;
 	private sentAtConclude = 0;
 	private sent = 0;
+	/** The start of each send_to_user call shown while it streamed. */
+	private readonly released = new Map<string, string>();
+	/** The last start read for each call, which waits once refused. */
+	private readonly tried = new Map<string, string>();
+	/** A message he read the start of, whose rest was refused: its
+	 *  rewrite goes on from there and is read with it, as one message. */
+	private continuing: { text: string; kind: TurnKind | undefined } | null = null;
 	private duplicates = 0;
 	private probeEnded = false;
 	/** The refused messages not yet rewritten, and whether a turn-ending
@@ -1459,7 +1497,10 @@ export class VoiceGuard {
 		this.screening = call;
 		const refused = this.decide(call);
 		this.screening = null;
-		if (refused && call.name === SEND_TO_USER_TOOL) call.arguments = {};
+		if (refused && call.name === SEND_TO_USER_TOOL) {
+			const read = this.released.get(call.id);
+			call.arguments = read ? { message: read } : {};
+		}
 	}
 
 	/** A call of a new model reply, or one with no reply, starts its count. */
@@ -1509,6 +1550,11 @@ export class VoiceGuard {
 			}
 		}
 		if (this.probeEnded || this.posed) return undefined;
+		// The start of a message he read, whose rest was refused: the rest is owed.
+		if (this.continuing && this.owed > 0 && !this.noted.has(CONTINUATION_NOTE)) {
+			this.noted.add(CONTINUATION_NOTE);
+			return CONTINUATION_NOTE;
+		}
 		const shown = this.sent > 0;
 		const leftNoWayOn = this.input.work === true && shown && !this.concluded && this.owed === 0 && !this.said.some(leavesAWayOn);
 		if (this.offTopic && this.sent === this.offTopic.at && !this.noted.has(OFF_TOPIC_NOTE)) {
@@ -1576,6 +1622,91 @@ export class VoiceGuard {
 		};
 	}
 
+	/** Read a send_to_user call while it streams: each time its message
+	 *  has a whole sentence more, the start up to there is shown when the
+	 *  guard would let it through as the whole message, by the rules it
+	 *  reads a finished one with. What fails waits: a later sentence may
+	 *  make it pass, and the finished message is read whole. True when he
+	 *  now reads more. */
+	preview(call: ToolCall, raw: string, reply?: AssistantMessage): boolean {
+		if (call.name !== SEND_TO_USER_TOOL || this.decisions.has(call.id) || this.endsTurn(call.name)) return false;
+		this.enter(reply);
+		const message = streamedMessage(raw);
+		if (message === null) return false;
+		const before = this.released.get(call.id) ?? "";
+		const start = wholeSentences(message, before.length);
+		if (start.length <= before.length || this.tried.get(call.id) === start) return false;
+		this.tried.set(call.id, start);
+		const text = this.continuing ? joinedTo(this.continuing.text, start) : start;
+		if (this.messageGate(text, this.continuing?.kind ?? this.messageKind()).refuse !== null) return false;
+		this.released.set(call.id, start);
+		call.arguments = { message: start };
+		return true;
+	}
+
+	/** Whether a message goes through, and if not, why: the one reading of
+	 *  a message, for a finished call and for the start of a streaming one.
+	 *  Changes nothing. */
+	private messageGate(text: string, kind: TurnKind | undefined): MessageGate {
+		// A rewrite he is owed goes through, after probe_done too: it is
+		// the answer he asked for, never a closing sentence.
+		const afterProbe = this.probeEnded && this.owed === 0;
+		if (this.duplicates < 2 && (afterProbe || this.said.some((s) => s.trim() === text.trim()))) return { refuse: afterProbe ? "after-probe" : "duplicate" };
+		const answersHim = this.unanswered > 0 && !text.trim().endsWith("?");
+		if (this.lastAsked && this.owed === 0 && !answersHim) return { refuse: "after-asking" };
+		if (this.stoppedOnMove && this.sent === 0 && this.owed === 0 && !answersHim) return { refuse: "after-stop" };
+		if (this.rulings.length > 0 && this.sent === 0 && !this.heldRulingSaid && !this.rulings.some((r) => sameRuling(text, r))) return { refuse: "ruling-said" };
+		if (this.refusedNow > 0) return { refuse: "after-refused" };
+		const breaks = this.held("message", this.messageBreaks(text, kind));
+		return breaks.length > 0 ? { refuse: "voice", breaks, kind } : { refuse: null };
+	}
+
+	/** A message he now has, whole. */
+	private gave(callId: string, text: string): void {
+		this.rewrittenNow++;
+		this.owe();
+		this.lengthDraft = null;
+		this.continuing = null;
+		if ((this.kept || this.waiting.size > 0) && this.owed === 0) this.releasing = callId;
+		this.toldNow.push(text);
+		if (opensOnVerdict(text)) this.verdictOwed = false;
+		if (FLAT_MISS.test(sentences(text)[0]?.trim() ?? "")) this.toldWrong = true;
+		this.said.push(text);
+		this.asked.push(...sentences(text).filter((s) => s.trim().endsWith("?")));
+		if (text.trim().endsWith("?")) this.lastAsked = true;
+		else if (this.unanswered > 0) this.unanswered--;
+		this.sent++;
+	}
+
+	/** A finished message's refusal, counted. */
+	private refuse(gate: MessageGate, text: string, tool: string): AgentToolResult<unknown> | null {
+		switch (gate.refuse) {
+			case null:
+				return null;
+			case "after-probe":
+			case "duplicate":
+				this.duplicates++;
+				return gate.refuse === "after-probe" ? AFTER_PROBE(text) : DUPLICATE;
+			case "after-asking":
+				return AFTER_ASKING(text);
+			case "after-stop":
+				return AFTER_STOP(this.stoppedOnMove!, text);
+			case "ruling-said":
+				this.heldRulingSaid = true;
+				return RULING_SAID(this.rulings[0]!);
+			case "after-refused":
+				this.refusedNow++;
+				this.owe();
+				return AFTER_REFUSED(text);
+			case "voice":
+				this.refused.set("message", (this.refused.get("message") ?? 0) + 1);
+				this.refusedNow++;
+				this.owe();
+				if (gate.breaks.some((b) => b.rule === "length") && !this.lengthDraft) this.lengthDraft = clausesOf(text);
+				return refusal("message", tool, text, gate.breaks, gate.kind);
+		}
+	}
+
 	private decide(call: ToolCall): AgentToolResult<unknown> | null {
 		if (this.decisions.has(call.id)) return this.decisions.get(call.id)!;
 		// A call its tool runs unscreened is a reply of its own.
@@ -1606,49 +1737,28 @@ export class VoiceGuard {
 			return UNSAVED(call.name);
 		}
 		if (call.name === SEND_TO_USER_TOOL) {
-			const text = sendToUserText(call);
-			if (!text) return null;
-			// A rewrite he is owed goes through, after probe_done too: it is
-			// the answer he asked for, never a closing sentence.
-			const afterProbe = this.probeEnded && this.owed === 0;
-			if (this.duplicates < 2 && (afterProbe || this.said.some((s) => s.trim() === text.trim()))) {
-				this.duplicates++;
-				return afterProbe ? AFTER_PROBE(text) : DUPLICATE;
+			const own = sendToUserText(call);
+			if (!own) return null;
+			// A message he read the start of is read whole: what he read, then this.
+			const text = this.continuing ? joinedTo(this.continuing.text, own) : own;
+			const kind = this.continuing?.kind ?? this.messageKind();
+			const gate = this.messageGate(text, kind);
+			// The start he read stays as he read it: only the rest is refused.
+			const read = this.released.get(call.id);
+			if (gate.refuse !== null && read) {
+				const start = this.continuing ? joinedTo(this.continuing.text, read) : read;
+				// A start as long as the message may be is the message: the rest is dropped.
+				if (this.messageBreaks(joinedTo(start, "One more."), kind).some((b) => b.rule === "length")) {
+					this.gave(call.id, start);
+					return FILLED(read);
+				}
+				const refused = this.refuse(gate, text, call.name)!;
+				this.continuing = { text: start, kind };
+				return cutAfter(read, refused);
 			}
-			const answersHim = this.unanswered > 0 && !text.trim().endsWith("?");
-			if (this.lastAsked && this.owed === 0 && !answersHim) return AFTER_ASKING(text);
-			if (this.stoppedOnMove && this.sent === 0 && this.owed === 0 && !answersHim) return AFTER_STOP(this.stoppedOnMove, text);
-			const ruled = this.rulings.length > 0 && this.sent === 0 && !this.heldRulingSaid && !this.rulings.some((r) => sameRuling(text, r));
-			if (ruled) {
-				this.heldRulingSaid = true;
-				return RULING_SAID(this.rulings[0]!);
-			}
-			if (this.refusedNow > 0) {
-				this.refusedNow++;
-				this.owe();
-				return AFTER_REFUSED(text);
-			}
-			const kind = this.messageKind();
-			const breaks = this.held("message", this.messageBreaks(text, kind));
-			if (breaks.length > 0) {
-				this.refused.set("message", (this.refused.get("message") ?? 0) + 1);
-				this.refusedNow++;
-				this.owe();
-				if (breaks.some((b) => b.rule === "length") && !this.lengthDraft) this.lengthDraft = clausesOf(text);
-				return refusal("message", call.name, text, breaks, kind);
-			}
-			this.rewrittenNow++;
-			this.owe();
-			this.lengthDraft = null;
-			if ((this.kept || this.waiting.size > 0) && this.owed === 0) this.releasing = call.id;
-			this.toldNow.push(text);
-			if (opensOnVerdict(text)) this.verdictOwed = false;
-			if (FLAT_MISS.test(sentences(text)[0]?.trim() ?? "")) this.toldWrong = true;
-			this.said.push(text);
-			this.asked.push(...sentences(text).filter((s) => s.trim().endsWith("?")));
-			if (text.trim().endsWith("?")) this.lastAsked = true;
-			else if (this.unanswered > 0) this.unanswered--;
-			this.sent++;
+			const refused = this.refuse(gate, text, call.name);
+			if (refused) return refused;
+			this.gave(call.id, text);
 			return null;
 		}
 		if (call.name === DEMO_TOOL) {

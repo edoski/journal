@@ -96,6 +96,10 @@ function transcriptHistory(file: string, toolPrefix: string): Entry[] | undefine
 	return history;
 }
 
+/** How the scripted model streams: a call's JSON in pieces of this many
+ *  characters, as the API sends it (0: all at once). */
+export const fakeStreaming = { toolJsonChunk: 0 };
+
 /** The reply as the raw Anthropic events the SDK forwards. */
 function streamEvents(message: AssistantMessage, toolPrefix: string): unknown[] {
 	const events: unknown[] = [{ type: "message_start", message: { id: message.responseId ?? `msg_${randomUUID()}`, model: message.model, usage: { input_tokens: message.usage.input, cache_read_input_tokens: message.usage.cacheRead, cache_creation_input_tokens: message.usage.cacheWrite, output_tokens: 0 } } }];
@@ -105,7 +109,10 @@ function streamEvents(message: AssistantMessage, toolPrefix: string): unknown[] 
 		} else if (block.type === "thinking") {
 			events.push({ type: "content_block_start", index, content_block: { type: "thinking", thinking: "" } }, { type: "content_block_delta", index, delta: { type: "thinking_delta", thinking: block.thinking } });
 		} else if (block.type === "toolCall") {
-			events.push({ type: "content_block_start", index, content_block: { type: "tool_use", id: block.id, name: `${toolPrefix}${block.name}`, input: {} } }, { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(block.arguments ?? {}) } });
+			const json = JSON.stringify(block.arguments ?? {});
+			const size = fakeStreaming.toolJsonChunk || json.length || 1;
+			events.push({ type: "content_block_start", index, content_block: { type: "tool_use", id: block.id, name: `${toolPrefix}${block.name}`, input: {} } });
+			for (let at = 0; at < Math.max(json.length, 1); at += size) events.push({ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: json.slice(at, at + size) } });
 		}
 		events.push({ type: "content_block_stop", index });
 	});

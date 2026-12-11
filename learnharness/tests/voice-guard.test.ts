@@ -315,8 +315,10 @@ describe("a real turn on the Agent SDK", () => {
 	}
 
 	it("he sees only the rewrite: the tutor reads what to fix and sends again in the same turn", async () => {
-		const close = "You stopped today with the Poisson formula derived. Tomorrow you pick up the Poisson lesson at its open check. Your Poisson review comes back on Saturday 14 November.";
-		const rewrite = "Tomorrow you pick up the Poisson lesson at its open check. Your Poisson review comes back on Saturday 14 November.";
+		// Its first sentence breaks the voice, so no start of it ever shows
+		// (a refused sentence after a passing one: streamed-voice.test.ts).
+		const close = "Great job today with the Poisson formula. Your Poisson review comes back on Saturday 14 November.";
+		const rewrite = "Your Poisson review comes back on Saturday 14 November.";
 		let told = "";
 		const { engine, faux } = scripted([
 			fauxAssistantMessage([fauxToolCall(SEND_TO_USER_TOOL, { message: close }, { id: "close-1" })], { stopReason: "toolUse" }),
@@ -335,11 +337,11 @@ describe("a real turn on the Agent SDK", () => {
 		});
 		await agent.continue();
 		assert.equal(faux.state.callCount, 3);
-		assert.match(told, /^Not shown to him: this message breaks the voice\.\n- It is too long for a close \(3 sentences, budget 2\)/);
+		assert.match(told, /^Not shown to him: this message breaks the voice\.\n- /);
 		const shown = visible(agent.state.messages);
 		assert.ok(shown.includes("Your Poisson review comes back"), "the rewrite shows");
-		assert.ok(!shown.includes("You stopped today"), "the refused close never shows");
-		assert.ok(views.every((v) => !v.includes("You stopped today")), "not even while the reply streams");
+		assert.ok(!shown.includes("Great job"), "the refused close never shows");
+		assert.ok(views.every((v) => !v.includes("Great job")), "not even while the reply streams");
 	});
 
 	it("a refused message beside the turn's question: the question is kept, posed under the rewrite, and the turn ends on it (round 12, 3 M1)", async () => {
