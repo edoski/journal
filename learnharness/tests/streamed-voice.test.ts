@@ -27,6 +27,9 @@ const { streamedMessage, wholeSentences } = await import("../src/agent/streamed-
 const { createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
 const { SEND_TO_USER_TOOL, newUserMessage, asAgentMessages } = await import("../src/core/native-messages.ts");
 const { projectView } = await import("../src/core/view.ts");
+const { replyCutOf } = await import("../src/core/turn-cut.ts");
+const { inputAppends } = await import("../src/core/input-events.ts");
+const { STOPPED_READ } = await import("../src/core/native-messages.ts");
 
 let n = 0;
 const assistant = (content: unknown[]): LhMessage => ({ ...fauxAssistantMessage(""), content, id: `a-${++n}` }) as LhMessage;
@@ -151,5 +154,45 @@ describe("a real turn on the Agent SDK, its calls streamed in pieces", () => {
 		const shown = visible(agent.state.messages);
 		assert.ok(shown.indexOf(FIRST) >= 0 && shown.indexOf(LAST) > shown.indexOf(FIRST), "the rewrite follows what he read");
 		assert.ok(!shown.includes("save"));
+	});
+});
+
+describe("Stop while a message streams", () => {
+	it("keeps every sentence he already read, on screen and in the saved session", async () => {
+		fakeStreaming.toolJsonChunk = 6;
+		const faux = createFauxCore({ provider: "anthropic", models: [{ id: "claude-opus-5-5" }] });
+		faux.setResponses([fauxAssistantMessage([fauxToolCall(SEND_TO_USER_TOOL, { message: `${FIRST} ${LAST}` }, { id: "m1" })], { stopReason: "toolUse" })]);
+		const engine = fakeEngine({ model: faux.getModel(), streamFn: faux.streamSimple });
+		const agent = createTeacherAgent(undefined, { engine, messages: asAgentMessages(asking()) });
+		let read = "";
+		agent.subscribe((event) => {
+			if (event.type !== "message_update" || read) return;
+			const now = visible(agent.state.messages.concat(event.message));
+			// He presses Stop the moment the first sentence shows.
+			if (now.includes(FIRST)) {
+				read = now;
+				agent.abort();
+			}
+		});
+		try {
+			await agent.continue();
+		} finally {
+			fakeStreaming.toolJsonChunk = 0;
+		}
+		assert.ok(read.includes(FIRST) && !read.includes(LAST), "the stop came after the first sentence showed, before the second");
+		const stopped = agent.state.messages.at(-1) as LhMessage;
+		assert.equal(stopped.role === "assistant" && stopped.stopReason, "aborted", "the reply was stopped");
+		assert.ok(visible(agent.state.messages).includes(FIRST), "the sentence he read stays on screen");
+		// The saved session is the record as JSON: a reload reads it back.
+		const saved = JSON.parse(JSON.stringify(agent.state.messages)) as LhMessage[];
+		assert.ok(visible(saved).includes(FIRST), "and in the saved session");
+		assert.ok(!visible(saved).includes(LAST), "never the sentence he did not read");
+		// Try again finishes the reply, and the tutor is told what he read:
+		// its session never held the stopped reply.
+		assert.equal(replyCutOf(saved), "stopped-mid");
+		for (const input of [{ type: "continue" as const }, { type: "text" as const, text: "go on" }]) {
+			const note = inputAppends({ messages: saved }, input).find((m) => m.role === "custom" && m.customType === STOPPED_READ);
+			assert.ok(note && note.role === "custom" && note.content.includes(FIRST) && !note.content.includes(LAST), `${input.type} carries what he read`);
+		}
 	});
 });

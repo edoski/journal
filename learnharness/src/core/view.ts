@@ -387,9 +387,10 @@ export function projectView(record: readonly LhMessage[], live?: LiveTurnState):
 						part.sourceContentIndex = contentIndex;
 					}
 					if (block.name === SEND_TO_USER_TOOL) {
-						// Failed/aborted generations never execute their calls;
-						// the provider error/abort UI already owns that outcome.
-						if (assistant.stopReason === "error" || assistant.stopReason === "aborted" || repeatedOutputs.has(block.id)) continue;
+						// Failed generations never execute their calls; the
+						// provider error UI already owns that outcome. A reply he
+						// stopped keeps what it had shown him (failedOutputCallIds).
+						if (assistant.stopReason === "error" || repeatedOutputs.has(block.id)) continue;
 						const error = outputErrors.get(block.id);
 						if (error) applyResult(part, error);
 						if (part.state === "output-error") {
@@ -566,6 +567,8 @@ function projectMarker(marker: LhMarkerMessage, out: LhViewMessage[]): void {
 			return; // model-facing (the course brief, the setup's findings): nothing to render
 		case "ungraded-answer":
 			return; // model-facing: grade the answer a stop cut off
+		case "stopped-read":
+			return; // model-facing: what he read of a reply he stopped
 		case "session-mode":
 			return; // the creation's starting mode: nothing to render
 		case "graph-context": {

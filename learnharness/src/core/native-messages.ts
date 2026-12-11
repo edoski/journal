@@ -99,6 +99,7 @@ export interface LhMarkerMessage {
 		| "compaction"
 		| "session-resume"
 		| "ungraded-answer"
+		| "stopped-read"
 		| "asked"
 		// What the setup agent's background work found (the material survey,
 		// the course's map built): model-facing, it wakes the setup session.
@@ -167,7 +168,11 @@ export function userFacingTextOf(content: unknown, failedOutputCalls?: ReadonlyS
 
 /** Failed output calls remain retry context, not delivered teaching.
  * Truncated calls can have valid-looking partial arguments. Failed/aborted
- * generations do not execute their calls at all, so may have no result. */
+ * generations do not execute their calls at all, so may have no result.
+ * A reply he stopped keeps what its messages had shown him: their words
+ * stream a sentence at a time, and a call's arguments hold only what the
+ * voice guard let through (voice-guard.ts `preview`), so what a stopped
+ * call holds is what he read (Edo, 11 Dec 2026). */
 export function failedOutputCallIds(messages: readonly LhMessage[]): ReadonlySet<string> {
 	const failed = new Set<string>();
 	for (const message of messages) {
@@ -175,7 +180,9 @@ export function failedOutputCallIds(messages: readonly LhMessage[]): ReadonlySet
 			failed.add(message.toolCallId);
 		} else if (message.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted")) {
 			for (const block of message.content) {
-				if (block.type === "toolCall" && block.name === SEND_TO_USER_TOOL) failed.add(block.id);
+				if (block.type !== "toolCall" || block.name !== SEND_TO_USER_TOOL) continue;
+				if (message.stopReason === "aborted" && sendToUserText(block) !== undefined) continue;
+				failed.add(block.id);
 			}
 		}
 	}
@@ -687,6 +694,26 @@ export function ungradedAnswerOf(messages: readonly LhMessage[]): string | null 
 	}
 	const question = (result.details as { questionText?: unknown } | null)?.questionText;
 	return typeof question === "string" ? question : "";
+}
+
+/** The marker for what he read of a reply he stopped mid-message
+ *  (turn-cut.ts `readOfStop`). */
+export const STOPPED_READ = "stopped-read";
+
+/** The note riding the input after a reply he stopped mid-message: the
+ *  model's session never held that reply, so it is told what he read of
+ *  it, which stays on his screen. Model-facing only; neutral, so the reply
+ *  it follows still belongs to the turn a Try again resumes. */
+export function newStoppedReadMessage(read: readonly string[]): LhMarkerMessage {
+	return {
+		id: newMessageId(),
+		role: "custom",
+		customType: STOPPED_READ,
+		content: `[STOPPED] He stopped your reply while it streamed. He read this much of it, and it stays on his screen as he read it:\n\n${read.map((text) => `"${text}"`).join("\n\n")}\n\nNever send it again: go on from where it ends, or answer what he says next.`,
+		display: false,
+		details: { read },
+		timestamp: Date.now(),
+	};
 }
 
 /** A question whose answer is graded: every check and recall but a
@@ -1889,7 +1916,7 @@ export function endsInQuestionRecovery(messages: readonly LhMessage[]): boolean 
 
 export type NativeInputCause = "learner" | "automatic" | "neutral" | "unrecognizable";
 /** Markers that carry context, never a new input. */
-export const NEUTRAL_MARKERS: readonly string[] = ["graph-context", "course-context", "session-mode", "plan-block", "problem-dismissed", "compaction", "session-resume", "task-continue"];
+export const NEUTRAL_MARKERS: readonly string[] = ["graph-context", "course-context", "session-mode", "plan-block", "problem-dismissed", "compaction", "session-resume", "task-continue", STOPPED_READ];
 
 /** Whether a message is an input that starts a new agent turn: exactly
  *  the messages `nativeInputCause` does not call neutral, decided without

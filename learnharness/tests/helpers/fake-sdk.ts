@@ -229,7 +229,13 @@ export function fakeSdk(scripted: ScriptedModel, { configDir = mkdtempSync(join(
 						const reply = await finalMessage(scripted.streamFn(scripted.model, normalizeContext({ systemPrompt, messages: history.map((e) => e.message), tools }), { signal: controller.signal }) as AsyncIterable<AssistantMessageEvent>);
 						if (interrupted || reply.stopReason === "aborted") { save(); yield result("error_during_execution", ["interrupted"]); return; }
 						if (reply.stopReason === "error") { save(); yield result("error_during_execution", [reply.errorMessage ?? "error"]); return; }
-						for (const event of streamEvents(reply, "mcp__lh__")) yield { type: "stream_event", event, parent_tool_use_id: null, session_id: id, uuid: randomUUID() } as unknown as SDKMessage;
+						// A stop lands between two of the reply's events, as Claude Code's
+						// interrupt cuts a reply still streaming.
+						for (const event of streamEvents(reply, "mcp__lh__")) {
+							if (interrupted) { save(); yield result("error_during_execution", ["interrupted"]); return; }
+							yield { type: "stream_event", event, parent_tool_use_id: null, session_id: id, uuid: randomUUID() } as unknown as SDKMessage;
+						}
+						if (interrupted) { save(); yield result("error_during_execution", ["interrupted"]); return; }
 						const replyUuid = randomUUID();
 						history.push({ uuid: replyUuid, message: reply });
 						yield { type: "assistant", message: { content: [] }, parent_tool_use_id: null, session_id: id, uuid: replyUuid } as unknown as SDKMessage;
