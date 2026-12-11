@@ -20,7 +20,7 @@
 // `next build`'s standalone server, and electron/main.cjs pointed at it. It
 // prints one JSON line, {cdp, control, url, …}, once the window has loaded,
 // then runs until SIGINT or SIGTERM and stops everything it started.
-// On Linux with no display it runs under xvfb-run.
+// On Linux it runs under xvfb-run (install the xvfb package), unless --show.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";

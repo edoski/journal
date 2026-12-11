@@ -14,7 +14,8 @@
 // Hidden on a Mac: AppKit keeps every titled window at least partly on a
 // screen, so the window is made fully transparent, click-through and moved
 // off the left edge, and the app leaves the Dock. On Linux it runs under
-// xvfb-run (driver.mjs), where no one sees it.
+// xvfb-run (client.mjs), where no one sees it, so it shows as it is: a
+// transparent window there paints no frames.
 const { app, BrowserWindow, Notification } = require("electron");
 const http = require("node:http");
 const path = require("node:path");
@@ -23,17 +24,21 @@ const { TRAFFIC_LIGHTS, LIGHT_SIZE } = require("../../electron/window-frame.cjs"
 /** The gap between two lights, in points (measured in the running app, 16 Nov 2026). */
 const LIGHT_GAP = 9;
 const show = process.env.LH_DRIVER_SHOW === "1";
+const hide = !show && process.platform === "darwin";
 const [width, height] = (process.env.LH_DRIVER_SIZE || "1512x949").split("x").map(Number);
 let zoom = 1;
 
 if (!show) {
-	app.dock?.hide();
-	// A check never posts a notification or takes focus from what he is doing.
+	// A check never posts a notification.
 	try {
 		Notification.isSupported = () => false;
 	} catch {
 		/* read-only: the window is never focused, so nothing is "away" either */
 	}
+}
+if (hide) {
+	app.dock?.hide();
+	// Nor takes focus from what he is doing.
 	BrowserWindow.prototype.show = function hiddenShow() {
 		this.setOpacity(0);
 		this.setIgnoreMouseEvents(true);
@@ -43,10 +48,10 @@ if (!show) {
 	BrowserWindow.prototype.focus = function noFocus() {};
 }
 
-/** Off the left of every screen, as far as AppKit allows, at the checked size. */
+/** At the checked size; on a Mac, off the left of every screen, as far as AppKit allows. */
 function park(win) {
 	win.setContentSize(width, height);
-	if (show) return;
+	if (!hide) return;
 	win.setPosition(-100_000, win.getBounds().y);
 }
 
@@ -103,6 +108,7 @@ app.on("browser-window-created", (_event, win) => {
 	});
 	win.webContents.once("did-finish-load", () => {
 		if (win !== appWindow()) return;
+		park(win);
 		control((port) => process.stdout.write(`LH_DRIVER_READY ${JSON.stringify({ control: port, ...state(win) })}\n`));
 	});
 });

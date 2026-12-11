@@ -14,8 +14,8 @@ import puppeteer from "puppeteer-core";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const electron = /** @type {string} */ (createRequire(import.meta.url)("electron"));
 
-/** Whether the window must run under a virtual display (Linux with no display). */
-export const needsVirtualDisplay = () => process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
+/** On Linux the window always runs under a virtual display, unless it is asked onto the screen. */
+const virtualDisplay = (show) => process.platform === "linux" && !show;
 
 /**
  * @param {{ url: string, cdp?: number, width?: number, height?: number, lights?: boolean, show?: boolean,
@@ -29,7 +29,7 @@ export async function launchShell({ url, cdp = 0, width = 1512, height = 949, li
 	const scratch = userData ?? mkdtempSync(path.join(tmpdir(), "lh-desktop-"));
 	const args = [path.join(here, "shell.cjs"), `--remote-debugging-port=${cdp}`];
 	if (process.platform === "linux") args.push("--no-sandbox");
-	const [command, argv] = needsVirtualDisplay() ? ["xvfb-run", ["-a", "-s", "-screen 0 2560x1600x24", electron, ...args]] : [electron, args];
+	const [command, argv] = virtualDisplay(show) ? ["xvfb-run", ["-a", "-s", "-screen 0 2560x1600x24", electron, ...args]] : [electron, args];
 	const base = { ...process.env, ...env };
 	delete base.ELECTRON_RUN_AS_NODE;
 	const child = spawn(command, argv, {
