@@ -58,7 +58,9 @@ export async function lessonPlace(chat: Pick<ChatRecord, "course" | "topics" | "
 	const here = lessonTopics(stores.chatStore.listChats(), workspace)[0] ?? null;
 	const placeIn = async (told: string | null): Promise<LessonPlace | null> => {
 		// Home's map is the one told `here`: kept by the server, it places the
-		// lesson at once, a save's included (the server reads it again behind).
+		// lesson at once. Right after a save it is the map from before it until
+		// the server's read again lands, so a topic or arc that save moved, or
+		// a task's step, shows as before it until the lesson next opens.
 		const kept = told === here ? keptCourseMap(workspace) : null;
 		const result = kept ? { ok: true as const, map: kept } : await stores.courseRecords.map(workspace, told);
 		if (!result.ok) {
