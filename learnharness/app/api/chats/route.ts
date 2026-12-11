@@ -1,6 +1,5 @@
 import { derivePlanStatusesLh, newSessionModeMessage, openingTitle, newSessionResumeMessage, sessionResumeText, sessionTasksOf, type LhMessage } from "@/src/core";
-import { courseGone, courseLinkFor, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
-import type { ChatListItem } from "@/src/core";
+import { chatsProjection, courseLinkFor, createChat, project, projectionResponse, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
 
 /** The session picker's list: record-derived summaries (phase, pending
  *  question) + live liveness — a running turn marks the session busy
@@ -11,12 +10,7 @@ import type { ChatListItem } from "@/src/core";
  *  exactly "a teach turn is in flight". A session whose course was deleted
  *  says so (`courseDeleted`), as its lesson page does. */
 export async function GET() {
-	const chats: ChatListItem[] = listChats().map((c) => ({
-		...c,
-		busy: isTurnRunning(c.id),
-		courseDeleted: courseGone(c.course),
-	}));
-	return Response.json({ chats });
+	return projectionResponse(await project(chatsProjection));
 }
 
 export async function POST(req: Request) {

@@ -1,4 +1,4 @@
-import { calendarRead } from "@/src/server";
+import { calendarProjection, project, projectionResponse } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -6,5 +6,5 @@ export const dynamic = "force-dynamic";
  *  Journal's study windows ahead, or `available: false` when the engine
  *  cannot run. */
 export async function GET() {
-	return Response.json(await calendarRead());
+	return projectionResponse(await project(calendarProjection));
 }

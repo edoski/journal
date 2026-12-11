@@ -4,11 +4,16 @@
  * window, held open until the view goes away, fed by every emitter
  * (turn lifecycle, job/chat stores, background-run registry).
  *
- * NOTIFY → FETCH (the architecture's whole trick): frames carry only the
- * event type + a tiny payload; consumers respond by fetching truth
- * (/api/chats/:id, /api/jobs, /api/activity). No payload versioning, no
- * replay protocol — a reconnect resyncs with one ordinary fetch per
- * consumer. This is a DESKTOP app talking to localhost: holding N≈1-3
+ * THE DATA, IN SEQUENCE (speed round, 11 Dec 2026): every frame carries
+ * its number in the bus's sequence as its SSE `id`, and a `data` frame
+ * carries a changed value itself (core/events.ts). The first frame says
+ * where the sequence stands (`open`: the boot id and the last number) and
+ * whether this connection resumed: a window that names the boot and the
+ * last number it saw (`?boot=…&after=…`, or EventSource's own
+ * `Last-Event-ID` when it reconnects by itself) gets the newest frame of
+ * every key that changed since, before anything new. A window of another
+ * boot, or none, resumes nothing: it reads everything once.
+ * This is a DESKTOP app talking to localhost: holding N≈1-3
  * connections costs one socket pair each and zero traffic while idle
  * (owner ruling 2026-10-02 — polling's cloud economics don't exist at
  * loopback; the poll lattice it left behind is what this replaces).
@@ -24,10 +29,21 @@
  * The closure shape (teardown assigned in start, called in cancel) is the
  * ui-stream subscribe() pattern.
  */
-import { EVENTS_RETRY_MS, subscribe, type ServerEvent } from "../core/events.ts";
+import { EVENTS_RETRY_MS, eventsCursor, framesSince, subscribe, type ServerEvent } from "../core/events.ts";
+
+/** Where a window asks to resume: after the number it last saw, in the
+ *  boot it saw it in. EventSource's own reconnect sends `Last-Event-ID`
+ *  on the URL it first opened, which names the boot. */
+export function resumeOf(request: Request | undefined): { boot: string; after: number } | null {
+	if (!request) return null;
+	const url = new URL(request.url);
+	const boot = url.searchParams.get("boot");
+	const after = Number(request.headers.get("last-event-id") ?? url.searchParams.get("after"));
+	return boot && Number.isInteger(after) && after >= 0 ? { boot, after } : null;
+}
 
 /** One window's subscription as an SSE Response. */
-export function eventsResponse(): Response {
+export function eventsResponse(request?: Request): Response {
 	const encoder = new TextEncoder();
 	let teardown: (() => void) | undefined;
 	const stream = new ReadableStream<Uint8Array>({
@@ -54,17 +70,22 @@ export function eventsResponse(): Response {
 				}
 			};
 
-			// Attach FIRST, synchronously: no event can fall between
-			// construction and subscription (single-threaded — the same
+			// Attach FIRST, synchronously: no event can fall between the
+			// resume below and the subscription (single-threaded — the same
 			// attach-then-replay law as ui-stream's subscribe()).
-			unsubscribe = subscribe((event: ServerEvent) => {
+			unsubscribe = subscribe((event: ServerEvent, seq) => {
 				const { type, ...payload } = event;
-				frame(`event: ${type}\ndata: ${JSON.stringify(payload)}\n\n`);
+				frame(`id: ${seq}\nevent: ${type}\ndata: ${JSON.stringify(payload)}\n\n`);
 			});
 			// The reconnect wait EventSource uses, the same one the window
 			// waits before opening a channel it gave up on
 			// (core/events.ts EVENTS_RETRY_MS).
 			frame(`retry: ${EVENTS_RETRY_MS}\n\n`);
+			const { boot, seq } = eventsCursor();
+			const resume = resumeOf(request);
+			const resumed = resume !== null && resume.boot === boot && resume.after <= seq;
+			frame(`id: ${seq}\nevent: open\ndata: ${JSON.stringify({ boot, seq, resumed })}\n\n`);
+			if (resumed) for (const missed of framesSince(resume.after)) frame(`id: ${missed.seq}\nevent: data\ndata: ${missed.data}\n\n`);
 			heartbeat = setInterval(() => frame(": ping\n\n"), 25_000);
 
 			teardown = stop;
