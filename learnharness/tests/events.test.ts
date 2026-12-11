@@ -84,7 +84,7 @@ async function opened(res: Response) {
 	const { value } = await reader.read();
 	assert.match(decode(value!), /^retry: \d+\n\n$/, "the stream opens with the reconnect wait");
 	const open = await reader.read();
-	assert.match(decode(open.value!), /^id: \d+\nevent: open\ndata: \{"boot":"[^"]+","seq":\d+,"resumed":false\}\n\n$/, "then says where the sequence stands");
+	assert.match(decode(open.value!), /^id: [^:\n]+:\d+\nevent: open\ndata: \{"boot":"[^"]+","seq":\d+,"resumed":false\}\n\n$/, "then says where the sequence stands");
 	return reader;
 }
 
@@ -103,7 +103,7 @@ describe("eventsResponse (the SSE seam)", () => {
 		assert.equal(done, false);
 		assert.match(
 			decode(value!),
-			/^id: \d+\nevent: turn-started\ndata: \{"chatId":"chat_x"\}\n\n$/,
+			/^id: [^:\n]+:\d+\nevent: turn-started\ndata: \{"chatId":"chat_x"\}\n\n$/,
 			"one parseable SSE frame: its number in the sequence, type on the event line, payload on the data line",
 		);
 		await reader.cancel();

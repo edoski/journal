@@ -87,18 +87,24 @@ function keptOf(projection: Projection<unknown>): Kept {
 	return kept;
 }
 
-/** Reads the projection, keeps it and sends what changed. */
-function readAgain<T>(projection: Projection<T>): Promise<T> {
+/** Reads the projection, keeps it and sends what changed. A read that
+ *  fails keeps the one before and is read once more (`retry`): right after
+ *  a course is deleted the engine can fail once (round 20). */
+function readAgain<T>(projection: Projection<T>, retry = true): Promise<T> {
 	const kept = keptOf(projection as Projection<unknown>);
 	if (kept.reading) {
 		kept.again = true;
 		return kept.reading as Promise<T>;
 	}
 	const inputs = projection.inputs?.();
+	let failed = false;
 	const reading = Promise.resolve()
 		.then(() => projection.read())
 		.then((value) => {
-			if (kept.value !== undefined && projection.failed?.(value)) return kept.value as T;
+			if (kept.value !== undefined && projection.failed?.(value)) {
+				failed = true;
+				return kept.value as T;
+			}
 			kept.value = value;
 			kept.inputs = inputs;
 			const sent = publishFamily(projection.projected.family, projection.projected.frames(value));
@@ -107,6 +113,11 @@ function readAgain<T>(projection: Projection<T>): Promise<T> {
 		})
 		.finally(() => {
 			kept.reading = undefined;
+			if (failed && retry) {
+				kept.again = false;
+				void readAgain(projection, false).catch(() => {});
+				return;
+			}
 			if (!kept.again) return;
 			kept.again = false;
 			if (kept.inputs === undefined || kept.inputs !== projection.inputs?.()) void readAgain(projection).catch(() => {});
@@ -131,9 +142,19 @@ export async function project<T>(projection: Projection<T>): Promise<T> {
 	return readAgain(projection);
 }
 
+/** Resolves once no kept read is being read again: what a write left is
+ *  what a request is answered with (tests, and a check that must see it). */
+export async function projectionsSettled(): Promise<void> {
+	for (;;) {
+		const reading = [...state().kept.values()].flatMap((kept) => (kept.reading ? [kept.reading.catch(() => {})] : []));
+		if (reading.length === 0) return;
+		await Promise.all(reading);
+	}
+}
+
 /** A projection's read as a JSON response, with where the event sequence
  *  stood when it was answered: a window keeps a value it is sent later
- *  only when that value is newer (components/data/store.ts). */
+ *  only when that value is newer (components/store/store.ts). */
 export function projectionResponse(body: unknown, init?: ResponseInit): Response {
 	const { boot, seq } = eventsCursor();
 	const headers = new Headers(init?.headers);
@@ -214,14 +235,14 @@ export function standingProjection(workspace: string): Projection<{ status: 200 
 		read: () => courseStandingRead(workspace),
 		inputs: engineInputs(false),
 		failed: (read) => read.body.ok && read.body.standing === null,
-		afterWrites: (event) => event === null || (event.type === "course-changed" && event.workspace === workspace) || event.type === "courses-changed",
+		// Every course's history feeds his pace, so a write anywhere may move it.
+		afterWrites: () => true,
 	};
 }
 
 /** One topic's read (`topicRead`), by its request's query. */
 export function topicProjection(query: URLSearchParams): Projection<{ status: 200 | 400 | 404; body: TopicReadResponse }> {
-	const sorted = new URLSearchParams([...query].sort(([a, x], [b, y]) => (a === b ? x.localeCompare(y) : a.localeCompare(b))));
-	const key = KEYS.topic(sorted.toString());
+	const key = KEYS.topic(query);
 	return {
 		key,
 		projected: { family: key, frames: (read) => [[key, read.body]], assemble: () => undefined },
@@ -255,7 +276,9 @@ function follow(event: ServerEvent | null): void {
 	}
 	if (type === "turn-started" || type === "turn-settled" || type === "jobs-changed") {
 		const chatId = (event as { chatId?: string }).chatId;
+		// A write that names no session may be any session's.
 		if (chatId) reread(KEYS.jobs(chatId));
+		else for (const key of kept.keys()) if (key.startsWith(KEYS.jobs(""))) reread(key);
 	}
 	if (type === "jobs-changed" || type === "activity-changed" || type === "chats-changed") reread(KEYS.activity);
 	if (event === null || type === "course-changed" || type === "courses-changed") {

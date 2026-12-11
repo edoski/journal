@@ -22,6 +22,7 @@ export * from "./question-core.ts";
 // for every layer; the browser shell consumes the types + the runtime names
 // through this barrel (shell law: pure core via @/src/core only).
 export * from "./events.ts";
+export * from "./projections.ts";
 export * from "./plan-tree.ts";
 export * from "./lesson-place.ts";
 // task-session.ts: the task his Continue picked up, and where the session left it (pure).

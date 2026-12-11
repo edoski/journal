@@ -5,11 +5,11 @@
  * (turn lifecycle, job/chat stores, background-run registry).
  *
  * THE DATA, IN SEQUENCE (speed round, 11 Dec 2026): every frame carries
- * its number in the bus's sequence as its SSE `id`, and a `data` frame
- * carries a changed value itself (core/events.ts). The first frame says
- * where the sequence stands (`open`: the boot id and the last number) and
- * whether this connection resumed: a window that names the boot and the
- * last number it saw (`?boot=…&after=…`, or EventSource's own
+ * its place in the bus's sequence as its SSE `id` (`<boot>:<seq>`), and a
+ * `data` frame carries a changed value itself (core/events.ts). The first
+ * frame says where the sequence stands (`open`: the boot id and the last
+ * number) and whether this connection resumed: a window that names the
+ * last frame it saw (`?after=<boot>:<seq>`, or EventSource's own
  * `Last-Event-ID` when it reconnects by itself) gets the newest frame of
  * every key that changed since, before anything new. A window of another
  * boot, or none, resumes nothing: it reads everything once.
@@ -31,15 +31,15 @@
  */
 import { EVENTS_RETRY_MS, eventsCursor, framesSince, subscribe, type ServerEvent } from "../core/events.ts";
 
-/** Where a window asks to resume: after the number it last saw, in the
- *  boot it saw it in. EventSource's own reconnect sends `Last-Event-ID`
- *  on the URL it first opened, which names the boot. */
+/** Where a window asks to resume: after the last frame it saw, in the boot
+ *  it saw it in (`<boot>:<seq>`, the frame's id), from EventSource's own
+ *  `Last-Event-ID` when it reconnects by itself, else the address's `after`. */
 export function resumeOf(request: Request | undefined): { boot: string; after: number } | null {
 	if (!request) return null;
-	const url = new URL(request.url);
-	const boot = url.searchParams.get("boot");
-	const after = Number(request.headers.get("last-event-id") ?? url.searchParams.get("after"));
-	return boot && Number.isInteger(after) && after >= 0 ? { boot, after } : null;
+	const id = request.headers.get("last-event-id") ?? new URL(request.url).searchParams.get("after") ?? "";
+	const cut = id.lastIndexOf(":");
+	const after = Number(id.slice(cut + 1));
+	return cut > 0 && Number.isInteger(after) && after >= 0 ? { boot: id.slice(0, cut), after } : null;
 }
 
 /** One window's subscription as an SSE Response. */
@@ -73,19 +73,20 @@ export function eventsResponse(request?: Request): Response {
 			// Attach FIRST, synchronously: no event can fall between the
 			// resume below and the subscription (single-threaded — the same
 			// attach-then-replay law as ui-stream's subscribe()).
+			const { boot } = eventsCursor();
 			unsubscribe = subscribe((event: ServerEvent, seq) => {
 				const { type, ...payload } = event;
-				frame(`id: ${seq}\nevent: ${type}\ndata: ${JSON.stringify(payload)}\n\n`);
+				frame(`id: ${boot}:${seq}\nevent: ${type}\ndata: ${JSON.stringify(payload)}\n\n`);
 			});
 			// The reconnect wait EventSource uses, the same one the window
 			// waits before opening a channel it gave up on
 			// (core/events.ts EVENTS_RETRY_MS).
 			frame(`retry: ${EVENTS_RETRY_MS}\n\n`);
-			const { boot, seq } = eventsCursor();
+			const { seq } = eventsCursor();
 			const resume = resumeOf(request);
 			const resumed = resume !== null && resume.boot === boot && resume.after <= seq;
-			frame(`id: ${seq}\nevent: open\ndata: ${JSON.stringify({ boot, seq, resumed })}\n\n`);
-			if (resumed) for (const missed of framesSince(resume.after)) frame(`id: ${missed.seq}\nevent: data\ndata: ${missed.data}\n\n`);
+			frame(`id: ${boot}:${seq}\nevent: open\ndata: ${JSON.stringify({ boot, seq, resumed })}\n\n`);
+			if (resumed) for (const missed of framesSince(resume.after)) frame(`id: ${boot}:${missed.seq}\nevent: data\ndata: ${missed.data}\n\n`);
 			heartbeat = setInterval(() => frame(": ping\n\n"), 25_000);
 
 			teardown = stop;

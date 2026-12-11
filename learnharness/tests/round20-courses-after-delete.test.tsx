@@ -12,6 +12,7 @@ import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
+import { forgetDataStore } from "../components/store/store.ts";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { deletedInThisWindow, ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
@@ -34,6 +35,7 @@ afterEach(async () => {
 	await act(async () => root?.unmount());
 	root = undefined;
 	globalThis.fetch = originalFetch;
+	forgetDataStore();
 });
 
 const LA = { workspace: "/study/linear-algebra", title: "Linear Algebra", problem: "denied" };
@@ -54,14 +56,12 @@ function Sidebar() {
 const settle = () => act(async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); });
 
 describe("the sidebar's courses right after a delete", () => {
-	it("a read the app could not answer keeps the last list, says nothing failed, and is asked once more", async () => {
-		const answers = [
-			{ available: true, courses: [], failed: [LA, PR] },
-			{ available: false, reason: "The learning engine could not start" },
-			{ available: true, courses: [], failed: [LA, PR] },
-		];
+	// Speed round (11 Dec 2026): the server reads the list again after the
+	// delete, keeps the last one when that read fails and reads once more
+	// (tests/speed-projections.test.ts); the window asks for nothing.
+	it("after a delete the window asks for nothing, says nothing failed, and keeps the last list", async () => {
 		let reads = 0;
-		globalThis.fetch = (async () => Response.json(answers[Math.min(reads++, answers.length - 1)])) as unknown as typeof fetch;
+		globalThis.fetch = (async () => (reads++, Response.json({ available: true, courses: [], failed: [LA, PR] }))) as unknown as typeof fetch;
 		const { source, push } = channel();
 		const host = document.createElement("div");
 		document.body.append(host);
@@ -71,7 +71,7 @@ describe("the sidebar's courses right after a delete", () => {
 		assert.equal(seen?.status === "ready" && seen.unreadable.length, 2);
 		await push("courses-changed", { deleted: "/study/calculus" });
 		await settle();
-		assert.equal(reads, 3, "the read the app could not answer is asked once more");
+		assert.equal(reads, 1, "the server reads it again, not the window");
 		assert.ok(seen?.status === "ready" && !seen.unavailable, "no \"Couldn't read your courses\"");
 		assert.equal(seen?.status === "ready" && seen.unreadable.length, 2, "the last list stays");
 	});

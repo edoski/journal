@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test, afterEach } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
-import { useModelStatus } from "../components/model-status.ts";
+import { forgetModelStatus, useModelStatus } from "../components/model-status.ts";
 import { useModelSetup } from "../components/setup-cta.tsx";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import type { ModelStatus } from "../src/core/index.ts";
@@ -23,7 +23,7 @@ function Reader({ id }: { id: string }) {
  return <span data-testid={id}>{status ? status.account : "unavailable"}</span>;
 }
 async function mount(children: React.ReactNode) { host = document.createElement("div"); document.body.append(host); root = createRoot(host); await act(async () => root!.render(children)); }
-afterEach(async () => { await act(async () => root?.unmount()); host?.remove(); root = undefined; host = undefined; globalThis.fetch = originalFetch; snapshots = {}; });
+afterEach(async () => { await act(async () => root?.unmount()); host?.remove(); root = undefined; host = undefined; globalThis.fetch = originalFetch; snapshots = {}; forgetModelStatus(); });
 
 test("one shared status read serves every reader; a sign-in change or account switch re-reads it and fences the older reply", async () => {
  const requests: ReturnType<typeof deferred<Response>>[] = [];

@@ -4,7 +4,8 @@
  * stream (a restarting app's error, a proxy's 502), so the window's channel
  * stayed shut and the auto-resume waited about 29 s. The channel now opens
  * again after the server's retry wait, once per failure, and every open
- * fires the resyncs that heal the dropped turn.
+ * fires the resyncs that heal the dropped turn. (Speed round, 11 Dec 2026:
+ * the open is the server's opening frame, not the stream's own event.)
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -14,11 +15,15 @@ import { EVENTS_RETRY_MS } from "../src/core/events.ts";
 
 class FakeStream implements EventStream {
 	readyState = 0;
-	onopen: ((ev: Event) => void) | null = null;
 	onerror: ((ev: Event) => void) | null = null;
 	listeners: string[] = [];
-	addEventListener(name: string) { this.listeners.push(name); }
+	handlers = new Map<string, (ev: Event) => void>();
+	addEventListener(name: string, cb: (ev: Event) => void) { this.listeners.push(name); this.handlers.set(name, cb); }
 	close() { this.readyState = 2; }
+	/** The server's opening frame, as `eventsResponse` writes it. */
+	opened(frame: { boot: string; seq: number; resumed: boolean }) {
+		this.handlers.get("open")?.(new MessageEvent("open", { data: JSON.stringify(frame), lastEventId: `${frame.boot}:${frame.seq}` }));
+	}
 }
 
 test("a channel EventSource gave up on opens again after the retry wait, and its open fires the resyncs", () => {
@@ -36,8 +41,8 @@ test("a channel EventSource gave up on opens again after the retry wait, and its
 	assert.deepEqual(waits.map(([, ms]) => ms), [EVENTS_RETRY_MS]);
 	waits[0]![0]();
 	assert.equal(made.length, 2, "a new channel");
-	assert.deepEqual(made[1]!.listeners, ["turn-started"], "with every listener");
-	made[1]!.onopen?.(new Event("open"));
+	assert.deepEqual(made[1]!.listeners, ["open", "turn-started"], "with every listener");
+	made[1]!.opened({ boot: "b", seq: 3, resumed: true });
 	assert.equal(resyncs, 1);
 	channel.close();
 	made[1]!.onerror?.(new Event("error"));

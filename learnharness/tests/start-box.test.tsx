@@ -13,6 +13,8 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { createRoot, type Root } from "./helpers/app-render.tsx";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { dom } from "./helpers/radix-dom.ts";
+import { forgetDataStore } from "../components/store/store.ts";
+import { forgetModelStatus } from "../components/model-status.ts";
 
 class MemoryStorage {
 	private map = new Map<string, string>();
@@ -80,6 +82,9 @@ afterEach(async () => {
 	host?.remove();
 	root = host = undefined;
 	globalThis.fetch = originalFetch;
+	// Each test is a new window: nothing read, the account's status included.
+	forgetDataStore();
+	forgetModelStatus();
 });
 
 const settle = () => act(async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); });

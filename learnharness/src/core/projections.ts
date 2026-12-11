@@ -2,7 +2,7 @@
  * THE KEPT VALUES' KEYS (speed round, 11 Dec 2026): how each read the
  * server projects (server/projections.ts) splits into the keyed values the
  * event bus publishes (core/events.ts `publish`), and how a window's store
- * (components/data/store.ts) puts them back together. One module for both
+ * (components/store/store.ts) puts them back together. One module for both
  * sides, as T3 Code folds its stream with the reducer its server uses: a
  * listing the server sends whole over HTTP and the frames it pushes after
  * are the same values under the same keys.
@@ -82,11 +82,14 @@ export function single<T>(key: string): Projected<T> {
 	};
 }
 
-/** The keys of the single reads, by what they read. */
+/** The keys of the single reads, by what they read. A topic's read is
+ *  keyed by its request's query, its parameters in one order. */
 export const KEYS = {
 	courses: "courses",
+	/** His settings record: read by the window, never pushed (only this window writes it). */
+	settings: "settings",
 	activity: "activity",
 	standing: (workspace: string) => `standing/${workspace}`,
-	topic: (query: string) => `topic/${query}`,
+	topic: (query: URLSearchParams) => `topic/${new URLSearchParams([...query].sort(([a, x], [b, y]) => (a === b ? x.localeCompare(y) : a.localeCompare(b)))).toString()}`,
 	jobs: (chatId: string) => `jobs/${chatId}`,
 } as const;

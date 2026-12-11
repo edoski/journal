@@ -67,11 +67,11 @@ describe("the sequenced bus", () => {
 		const { boot } = eventsCursor();
 		const before = publish("activity", { jobs: [], runs: [] }) ?? eventsCursor().seq;
 		publish("activity", { jobs: [], runs: [{ id: "run" }] });
-		const resumed = await framesOf(eventsResponse(new Request(`http://x/api/events?boot=${boot}&after=${before}`)), (t) => t.includes('"activity"'));
+		const resumed = await framesOf(eventsResponse(new Request(`http://x/api/events?after=${boot}:${before}`)), (t) => t.includes('"activity"'));
 		assert.match(resumed, /event: open\ndata: \{[^}]*"resumed":true/);
 		assert.match(resumed, /event: data\ndata: \{"key":"activity","value":\{"jobs":\[\],"runs":\[\{"id":"run"\}\]\}/);
 
-		const other = await framesOf(eventsResponse(new Request(`http://x/api/events?boot=another&after=${before}`)), (t) => t.includes("event: open"));
+		const other = await framesOf(eventsResponse(new Request("http://x/api/events", { headers: { "last-event-id": `another:${before}` } })), (t) => t.includes("event: open"));
 		assert.match(other, /"resumed":false/, "another boot's window reads everything once");
 		assert.doesNotMatch(other, /event: data/);
 	});
@@ -125,10 +125,43 @@ describe("the courses' read after a write", () => {
 		await new Promise((r) => setTimeout(r, 20));
 		off();
 		assert.equal(pushed.length, 1, "the fresh read went out with no request");
-		assert.equal((pushed[0] as { map: CourseMap }).map.revision, 2);
+		assert.equal((pushed[0] as unknown as { map: CourseMap }).map.revision, 2);
 		const now = await project(studyProjection);
 		assert.ok(now.available);
 		assert.equal(now.courses[0]!.map.revision, 2);
+		forgetProjections();
+	});
+});
+
+describe("a read again that fails", () => {
+	it("keeps the read before it, pushes nothing, and is read once more (round 20: the engine failed once right after a delete)", async () => {
+		forgetProjections();
+		const course = { workspace: "/s/algebra", title: "Algebra", due: 0, reviews: [], current: null, currentTitle: null, task: null, step: null, exam: null, lastActiveDaysAgo: null };
+		const answers = [true, false, true];
+		let lists = 0;
+		let writes = 0;
+		const records: CourseRecords = {
+			list: async () => (answers[Math.min(lists++, answers.length - 1)] ? { available: true, courses: [course], unreadable: [], plan: { today: "2026-11-08", courses: [] } } : { available: false, reason: "The learning engine could not start" }),
+			registered: () => ["/s/algebra"],
+			map: async (workspace) => ({ ok: true, map: { workspace, title: "Algebra", today: "2026-11-08", revision: writes, exam: null, current: null, focus: null, tasks: [], topics: [], edges: [] } as CourseMap }),
+			run: async () => ({ ok: false, kind: "io", message: "unused" }),
+			create: async () => ({ ok: false, kind: "io", message: "unused" }),
+			stateKey: () => String(writes),
+		};
+		stores.courseRecords = records;
+		assert.ok((await project(studyProjection)).available);
+		const pushed: unknown[] = [];
+		const off = subscribe((event) => event.type === "data" && event.key.startsWith("study") && pushed.push(event.value));
+		writes++;
+		emit("courses-changed", { deleted: "/s/calculus" });
+		const { projectionsSettled } = await import("../src/server/projections.ts");
+		await new Promise((r) => setTimeout(r, 0));
+		await projectionsSettled();
+		off();
+		assert.equal(lists, 3, "the read that failed is read once more");
+		const now = await project(studyProjection);
+		assert.ok(now.available, "the failure never replaced the read");
+		assert.ok(pushed.length > 0 && pushed.every((value) => value !== null), "the read once more went out, and the failure removed nothing");
 		forgetProjections();
 	});
 });

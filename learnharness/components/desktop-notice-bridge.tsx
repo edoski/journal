@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { notificationsOn, type ChatListItem, type StudyListing, type UserSettings } from "@/src/core";
+import { notificationsOn } from "@/src/core";
+import { CHATS_READ, SETTINGS_READ, STUDY_READ, readNow } from "@/components/store/use-data";
 import { useServerEvent } from "@/components/server-events";
 import { needsYouNow } from "@/components/study-home/needs-you";
 import { withLessonHere } from "@/components/study-home/study-facts";
@@ -19,17 +20,15 @@ const bridge = (): NoticeBridge | undefined => (typeof window === "undefined" ? 
 
 /** Whether he left the notifications on (Settings, General). */
 async function noticesOn(): Promise<boolean> {
-	const body = (await fetch("/api/settings", { cache: "no-store" }).then((r) => r.json())) as { settings: UserSettings | null };
-	return notificationsOn(body.settings);
+	const body = await readNow(SETTINGS_READ);
+	return notificationsOn(body?.settings ?? null);
 }
 
-/** Today's plan from Home's own read and Today's own lines, or null. */
+/** Today's plan from Home's own read (the window's) and Today's own lines, or null. */
 async function todayPlan(): Promise<Notice | null> {
-	const [study, chats] = await Promise.all([
-		fetch("/api/study", { cache: "no-store" }).then((r) => r.json() as Promise<StudyListing>),
-		fetch("/api/chats", { cache: "no-store" }).then((r) => r.json() as Promise<{ chats: ChatListItem[] }>).then((d) => d.chats),
-	]);
-	if (!study.available || study.courses.length === 0) return null;
+	const [study, listed] = await Promise.all([readNow(STUDY_READ), readNow(CHATS_READ)]);
+	if (!study?.available || study.courses.length === 0 || !listed) return null;
+	const chats = listed.chats;
 	const courses = withLessonHere(study.courses, chats);
 	const today = courses[0]!.map.today;
 	const { lines } = needsYouNow(courses, chats, today);
