@@ -7,6 +7,6 @@ export const dynamic = "force-dynamic";
  *  true, standing}` (null when the engine could not be read) or 404
  *  `unknown_course`. */
 export async function GET(req: Request) {
-	const { status, body } = await project(standingProjection(new URL(req.url).searchParams.get("workspace") ?? ""));
-	return projectionResponse(body, { status });
+	const read = await project(standingProjection(new URL(req.url).searchParams.get("workspace") ?? ""));
+	return projectionResponse(read.body, { status: read.status }, read);
 }

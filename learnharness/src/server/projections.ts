@@ -72,13 +72,18 @@ interface Kept {
 }
 
 interface ProjectionsGlobal {
-	__lhProjections?: { kept: Map<string, Kept>; chatsVersion: number; wired: boolean; stops: Array<() => void> };
+	__lhProjections?: { kept: Map<string, Kept>; chatsVersion: number; chatsSeen?: string; wired: boolean; stops: Array<() => void> };
 }
 
 function state(): NonNullable<ProjectionsGlobal["__lhProjections"]> {
 	const g = globalThis as typeof globalThis & ProjectionsGlobal;
 	return (g.__lhProjections ??= { kept: new Map(), chatsVersion: 0, wired: false, stops: [] });
 }
+
+/** The frame number each kept read was published at: its answer carries
+ *  that number, not the one when the answer is sent, so a read published
+ *  after it (a write's read again) is never outranked by it in a window. */
+const publishedAt = new WeakMap<object, number>();
 
 function keptOf(projection: Projection<unknown>): Kept {
 	const all = state().kept;
@@ -109,7 +114,8 @@ function readAgain<T>(projection: Projection<T>, retry = true): Promise<T> {
 			kept.value = value;
 			kept.inputs = inputs;
 			const sent = publishFamily(projection.projected.family, projection.projected.frames(value));
-			if (sent > 0 && projection.key === CHATS.family) state().chatsVersion++;
+			if (value !== null && typeof value === "object") publishedAt.set(value, eventsCursor().seq);
+			if (sent > 0 && projection.key === CHATS.family) sessionsRead(value as { chats: ChatListItem[] });
 			return value;
 		})
 		.finally(() => {
@@ -162,11 +168,15 @@ export async function projectionsSettled(): Promise<void> {
 	}
 }
 
-/** A projection's read as a JSON response, with where the event sequence
- *  stood when it was answered: a window keeps a value it is sent later
- *  only when that value is newer (components/store/store.ts). */
-export function projectionResponse(body: unknown, init?: ResponseInit): Response {
-	const { boot, seq } = eventsCursor();
+/** A projection's read as a JSON response, with the frame number its
+ *  value was published at (`read`: the kept read, when the body is part of
+ *  it), or where the sequence stands for a read never kept: a window keeps
+ *  a value it is sent later only when that value is newer
+ *  (components/store/store.ts). */
+export function projectionResponse(body: unknown, init?: ResponseInit, read: unknown = body): Response {
+	const cursor = eventsCursor();
+	const boot = cursor.boot;
+	const seq = (read !== null && typeof read === "object" ? publishedAt.get(read) : undefined) ?? cursor.seq;
 	const headers = new Headers(init?.headers);
 	headers.set("x-lh-seq", String(seq));
 	headers.set("x-lh-boot", boot);
@@ -174,6 +184,16 @@ export function projectionResponse(body: unknown, init?: ResponseInit): Response
 }
 
 // ── the reads ───────────────────────────────────────────────────────────────
+
+/** A new session list moves the version the engine's reads are kept by,
+ *  unless only a turn's running flag changed: the engine never reads it,
+ *  so a turn's start or end alone runs it again for nothing. */
+function sessionsRead(read: { chats: ChatListItem[] }): void {
+	const seen = JSON.stringify(read.chats.map(({ busy: _busy, ...row }) => row));
+	if (seen === state().chatsSeen) return;
+	state().chatsSeen = seen;
+	state().chatsVersion++;
+}
 
 /** The engine's inputs and the session list the read was made with. */
 const engineInputs = (withSessions: boolean) => () => `${stores.courseRecords.stateKey?.() ?? ""}\n${withSessions ? state().chatsVersion : ""}`;

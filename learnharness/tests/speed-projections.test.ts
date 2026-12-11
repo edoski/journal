@@ -21,9 +21,10 @@ process.env.LH_DATA_DIR = TMP_DATA;
 after(() => fs.rmSync(TMP_DATA, { recursive: true, force: true }));
 
 const { emit, eventsCursor, framesSince, publish, subscribe } = await import("../src/core/events.ts");
+const { single } = await import("../src/core/index.ts");
 const { eventsResponse } = await import("../src/server/events-stream.ts");
 const { stores } = await import("../src/server/stores.ts");
-const { forgetProjections, project, studyProjection } = await import("../src/server/projections.ts");
+const { forgetProjections, project, projectionResponse, studyProjection } = await import("../src/server/projections.ts");
 type CourseRecords = import("../src/core/ports.ts").CourseRecords;
 type CourseMap = import("../src/core/contracts/course-map.ts").CourseMap;
 
@@ -163,5 +164,18 @@ describe("a read again that fails", () => {
 		assert.ok(now.available, "the failure never replaced the read");
 		assert.ok(pushed.length > 0 && pushed.every((value) => value !== null), "the read once more went out, and the failure removed nothing");
 		forgetProjections();
+	});
+});
+
+describe("a read's answer", () => {
+	it("carries the number its value was published at, so a value published after it outranks it in a window", async () => {
+		let n = 0;
+		const counter = { key: "test-counter", projected: single<{ n: number }>("test-counter"), read: () => ({ n: ++n }), inputs: () => "same" };
+		const read = await project(counter);
+		const at = eventsCursor().seq;
+		publish("test-other", { later: true });
+		const res = projectionResponse(read);
+		assert.equal(res.headers.get("x-lh-seq"), String(at), "not where the sequence stood when it was answered");
+		assert.equal(projectionResponse({ fresh: true }).headers.get("x-lh-seq"), String(eventsCursor().seq), "a read never kept carries the sequence now");
 	});
 });
