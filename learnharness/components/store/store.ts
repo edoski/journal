@@ -56,9 +56,13 @@ export function createDataStore(fetcher: (url: string, init?: RequestInit) => Pr
 	const used = new Map<string, { resource: Resource<unknown>; readers: number }>();
 	const assembled = new Map<string, { version: number; value: unknown }>();
 	/** Whether the window's channel is open, so the server's pushes keep
-	 *  what it holds fresh. Until it opens, and after it drops, a page that
-	 *  opens shows what the window holds and asks again behind it. */
+	 *  what it holds fresh, and how many times it dropped. A read asked
+	 *  before the channel first opens stays fresh (the open replays what
+	 *  changed since the page's render); after a drop, a page that opens
+	 *  shows what the window holds and asks again behind it, once. */
 	let live = false;
+	let drops = 0;
+	const askedAt = new Map<string, number>();
 	/** Every family read or followed: each keeps a version its reads are memoized on. */
 	const families = new Set<string>();
 
@@ -90,6 +94,7 @@ export function createDataStore(fetcher: (url: string, init?: RequestInit) => Pr
 		const running = inflight.get(resource.url);
 		if (running) return running;
 		asked.add(resource.url);
+		askedAt.set(resource.url, drops);
 		const { family } = resource.projected;
 		const loading = fetcher(resource.url, { cache: "no-store" })
 			.then(async (res) => {
@@ -139,15 +144,17 @@ export function createDataStore(fetcher: (url: string, init?: RequestInit) => Pr
 			if (read(resource) !== undefined) return "ready";
 			return failed.has(resource.url) && !inflight.has(resource.url) ? "failed" : "loading";
 		},
-		/** Asks for the read unless the window holds it or asks already, and
-		 *  the channel is open to keep it fresh (or, for a read asked each
-		 *  open, asks again). */
+		/** Asks for the read unless the window holds it or asks already and
+		 *  nothing was missed since (the channel dropped after it was asked);
+		 *  a read asked each open asks again. */
 		ensure<T>(resource: Resource<T>): Promise<boolean> {
-			if (resource.askEachOpen || !live || (!asked.has(resource.url) && read(resource) === undefined)) return load(resource);
+			const stale = !live && (askedAt.get(resource.url) ?? -1) < drops;
+			if (resource.askEachOpen || stale || (!asked.has(resource.url) && read(resource) === undefined)) return load(resource);
 			return inflight.get(resource.url) ?? Promise.resolve(read(resource) !== undefined);
 		},
 		/** The window's channel opened (`true`) or dropped. */
 		setLive(open: boolean): void {
+			if (live && !open) drops++;
 			live = open;
 		},
 		/** Changes a value here at once (a rename, a turn starting), until the

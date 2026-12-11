@@ -37,6 +37,14 @@ test("every reader of a read shares its one request, and the read lands for all"
 	assert.equal(store.read(CHATS_READ), store.read(CHATS_READ), "one object until something changes");
 });
 
+test("a page that opens before the channel's first open is served what the window asked for (the desktop app asked Home's reads twice)", async () => {
+	const { asked, fetcher } = server(() => ({ n: 1 }));
+	const store = createDataStore(fetcher);
+	await store.ensure(COURSES);
+	await store.ensure(COURSES);
+	assert.equal(asked.length, 1, "the open replays what changed since the page's render");
+});
+
 test("while the channel is open, a page that opens again is served what the window holds", async () => {
 	const { asked, fetcher } = server(() => ({ n: 1 }));
 	const store = createDataStore(fetcher);
