@@ -9,8 +9,9 @@
 //    the folder, with the courses' calibrated arcs (SEED_ARCS=1), as every
 //    Logbook environment does. The seed is the Logbook's
 //    (~/.config/logbook/adapters/journal/seed) unless LH_DEMO_SEED names
-//    another, as the app's tests read it. A folder seeded from this very seed
-//    is kept; one seeded from another, or left half done, is seeded again.
+//    another, as the app's tests read it. A world seeded from this very seed
+//    is kept; one seeded from another, or left half done, is seeded again;
+//    a folder that holds anything else is refused.
 // 2. The accounts: the world's HOME is its own, so the app sees no Claude
 //    account there. T3 Code's setup-token accounts are shared into it, each
 //    token file a link to T3's own so a renewed token is seen, and the seed's
@@ -29,15 +30,6 @@ const SEED = process.env.LH_DEMO_SEED ?? path.join(os.homedir(), ".config", "log
 const T3 = path.join(os.homedir(), ".t3", "userdata");
 const TOKEN_VAR = "CLAUDE_CODE_OAUTH_TOKEN";
 
-/** The interpreter with the engine's packages: the checkout's .venv, else its main worktree's. */
-function enginePython() {
-	const candidates = [path.join(REPO, ".venv", "bin", "python")];
-	try {
-		const common = execFileSync("git", ["-C", REPO, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).trim();
-		candidates.push(path.join(path.dirname(common), ".venv", "bin", "python"));
-	} catch {}
-	return candidates.find((p) => fs.existsSync(p)) ?? null;
-}
 
 /** The seed's own files, hashed: a world seeded from other files is seeded again. */
 function seedKey() {
@@ -142,13 +134,20 @@ if (!world || !fs.existsSync(world)) {
 	console.error("usage: node scripts/demo-world.mjs <an existing world folder>");
 	process.exit(2);
 }
+// Only a world this script made, or an empty folder, is ever emptied: never a folder named by mistake.
+if (!fs.existsSync(path.join(world, ".seeded")) && fs.readdirSync(world).length > 0) {
+	console.error(`refusing: ${world} holds files and no demo world; name an empty folder`);
+	process.exit(1);
+}
 if (!fs.existsSync(path.join(SEED, "seed.sh"))) {
 	console.error(`no demo world seed at ${SEED}: it lives in the Logbook's journal adapter, or set LH_DEMO_SEED`);
 	process.exit(1);
 }
-const python = enginePython();
-if (!python) {
-	console.error(`no Python with the learning engine's packages in ${REPO}/.venv or its main worktree's; fix: ln -sfn ~/dev/python/journal/.venv ${REPO}/.venv`);
+// The checkout's own .venv, the interpreter the app runs the engine with (config.ts), so the world is seeded by the
+// engine the app will run, and a checkout without one fails here rather than in the app.
+const python = path.join(REPO, ".venv", "bin", "python");
+if (!fs.existsSync(python)) {
+	console.error(`no Python with the learning engine's packages at ${python}; fix: ln -sfn ~/dev/python/journal/.venv ${path.join(REPO, ".venv")}`);
 	process.exit(1);
 }
 const started = Date.now();

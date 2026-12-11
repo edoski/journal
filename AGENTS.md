@@ -314,7 +314,8 @@ and `npm test` in `learnharness/`, after `npm ci` there (Ruff skips the folder);
 CI (`.github/workflows/ci.yml`) runs the full gate on macOS and the app's standalone
 build and boot smoke on macOS (Apple Silicon), the only platform the app ships for.
 
-Add `--coverage` when coverage diagnostics are useful. For failure detail, run
+On an agent machine, run each through `lease`: `lease run -- .venv/bin/python tools/check.py <scope>`
+(`learnharness/AGENTS.md`, "Running Chiron"). Add `--coverage` when coverage diagnostics are useful. For failure detail, run
 `python -m pytest tests/ -v --tb=short`. These deterministic checks establish code
 behavior, not teaching efficacy; native-host acceptance is documented in
 `docs/learning/behavioral-acceptance.md`.

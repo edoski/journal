@@ -4,10 +4,11 @@
 // `desktop` recipe, as the Spotlight launcher loads the shell against its own
 // server (LH_DEV_URL: a server the shell does not start).
 //   node scripts/desktop-shell.mjs --url <server> --cdp <port> --user-data <folder>
-// --user-data is the shell's userData folder (LH_USER_DATA_DIR), never his.
+// --user-data names the shell's userData folder (LH_USER_DATA_DIR), never his;
+// the shell adds "-dev" to it, as it does for any LH_DEV_URL.
 // On Linux with no display it runs under xvfb-run, where no one sees it. On a
-// Mac its window shows: the desktop driver's hidden shell replaces
-// electron/main.cjs here once it lands.
+// Mac it refuses: the window would show on Edo's screen, until the desktop
+// driver's hidden shell (scripts/desktop-driver) replaces electron/main.cjs here.
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import * as path from "node:path";
@@ -19,6 +20,11 @@ const { values } = parseArgs({ options: { url: { type: "string" }, cdp: { type: 
 if (!values.url || !values.cdp || !values["user-data"]) {
 	console.error("usage: node scripts/desktop-shell.mjs --url <server> --cdp <port> --user-data <folder>");
 	process.exit(2);
+}
+
+if (process.platform === "darwin") {
+	console.error("the desktop recipe runs on Linux until the desktop driver's hidden shell lands: on a Mac its window would show on the screen");
+	process.exit(1);
 }
 
 /** The Electron binary the app's packages installed (node_modules/electron/install.js). */

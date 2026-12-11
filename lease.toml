@@ -2,8 +2,8 @@
 # gives, in folders the lease owns, deleted when the thread that got it settles. So no one picks a port or seeds a world
 # by hand (learnharness/AGENTS.md, "Running Chiron"). Edo's own app, data and vault are never read: every path the app
 # and its learning engine touch is in the lease's `world` folder. Each recipe plays the Logbook's demo world
-# (~/.config/logbook/adapters/journal/seed, or LH_DEMO_SEED) into that folder and shares T3 Code's Claude accounts into
-# it (scripts/demo-world.mjs), so a tutor turn runs on his plan.
+# (~/.config/logbook/adapters/journal/seed) into that folder with the engine in this checkout's .venv, and shares T3
+# Code's Claude accounts into it (scripts/demo-world.mjs), so a tutor turn runs on his plan.
 lease = 1
 
 # The demo world on `next dev`, live on this checkout's code, as `npm run dev` runs it: lease get app [day=YYYY-MM-DD].
@@ -15,7 +15,7 @@ summary = "Chiron on next dev against a demo world of its own: lease get app [da
 params = { day = "2026-11-08" }
 dirs = ["world"]
 ports = ["web"]
-env = { HOME = "${dir.world}/home", VAULT_DIR = "${dir.world}/vault", LH_DATA_DIR = "${dir.world}/data", LH_AUTH_FILE = "${dir.world}/data/auth.json", LH_IGNORE_ENV_KEYS = "1", LH_LEARNING_ENGINE = "${checkout}", LEARNING_TODAY = "${param.day}", NEXT_TELEMETRY_DISABLED = "1", PYTHONDONTWRITEBYTECODE = "1" }
+env = { HOME = "${dir.world}/home", VAULT_DIR = "${dir.world}/vault", LH_DATA_DIR = "${dir.world}/data", LH_LEARNING_ENGINE = "${checkout}", LEARNING_TODAY = "${param.day}", NEXT_TELEMETRY_DISABLED = "1", PYTHONDONTWRITEBYTECODE = "1" }
 export = { WEB = "http://127.0.0.1:${port.web}" }
 
 [[recipe.app.step]]
@@ -23,7 +23,7 @@ job = "world"
 cwd = "learnharness"
 run = ["node", "scripts/demo-world.mjs", "${dir.world}"]
 env = { HOME = "${home}" }   # the caller's: the seed and T3's accounts are there
-ready_within = 1800          # a seed whose baked world is stale plays every session again
+ready_within = 3600          # a seed whose baked world is stale plays every session again, most of an hour
 
 [[recipe.app.step]]
 proc = "web"
@@ -31,17 +31,19 @@ cwd = "learnharness"
 run = ["node", "node_modules/next/dist/bin/next", "dev", "--port", "${port.web}", "--hostname", "127.0.0.1"]
 ready = "http:web/api/courses"
 
-# Chiron's desktop app as he runs it, the production server in its own Electron shell, against a demo world of its own,
-# with DevTools on a leased port: lease get desktop [day=YYYY-MM-DD]. Prints CDP, for puppeteer.connect({ browserURL }),
-# and WEB, the server. The build reruns when the app's source changes, and the server and shell restart after it.
-# It builds into this checkout's .next as the Spotlight launcher does, so one desktop lease runs per checkout.
-# On Linux the shell runs under xvfb-run; on a Mac its window shows until the desktop driver's hidden shell lands.
+# Chiron's desktop app: the production server, run by node as round 21's Spotlight launcher runs it, in the app's own
+# Electron shell, against a demo world of its own, with DevTools on a leased port: lease get desktop [day=YYYY-MM-DD].
+# Prints CDP, for puppeteer.connect({ browserURL }), and WEB, the server. The build reruns when the app's source changes,
+# and the server and shell restart after it; a change to the shell's own code restarts the shell. It builds into this
+# checkout's .next, as that launcher does, so one desktop lease runs per checkout. The server runs without the packaged
+# app's per-launch API capability, as the app recipe's next dev does. The shell runs under xvfb-run on Linux, and
+# refuses on a Mac until the desktop driver's hidden shell lands: its window would show on Edo's screen.
 [recipe.desktop]
 summary = "Chiron's production desktop app against a demo world of its own, CDP on a leased port: lease get desktop"
 params = { day = "2026-11-08" }
-dirs = ["world", "electron"]
+dirs = ["world"]
 ports = ["server", "cdp"]
-env = { HOME = "${dir.world}/home", VAULT_DIR = "${dir.world}/vault", LH_DATA_DIR = "${dir.world}/data", LH_AUTH_FILE = "${dir.world}/data/auth.json", LH_IGNORE_ENV_KEYS = "1", LH_LEARNING_ENGINE = "${checkout}", LEARNING_TODAY = "${param.day}", NEXT_TELEMETRY_DISABLED = "1", PYTHONDONTWRITEBYTECODE = "1" }
+env = { HOME = "${dir.world}/home", VAULT_DIR = "${dir.world}/vault", LH_DATA_DIR = "${dir.world}/data", LH_LEARNING_ENGINE = "${checkout}", LEARNING_TODAY = "${param.day}", NEXT_TELEMETRY_DISABLED = "1", PYTHONDONTWRITEBYTECODE = "1" }
 export = { CDP = "http://127.0.0.1:${port.cdp}", WEB = "http://127.0.0.1:${port.server}" }
 
 [[recipe.desktop.step]]
@@ -49,7 +51,7 @@ job = "world"
 cwd = "learnharness"
 run = ["node", "scripts/demo-world.mjs", "${dir.world}"]
 env = { HOME = "${home}" }
-ready_within = 1800
+ready_within = 3600
 
 [[recipe.desktop.step]]
 job = "build"
@@ -69,22 +71,28 @@ run = ["node", "server.js"]
 env = { NODE_ENV = "production", PORT = "${port.server}", HOSTNAME = "127.0.0.1" }
 ready = "http:server/api/courses"
 
+# The shell loads its code from the checkout: an edit to it restarts the shell, with no rebuild.
+[[recipe.desktop.step]]
+job = "shell-code"
+run = ["true"]
+inputs = ["learnharness/electron/**", "learnharness/scripts/desktop-shell.mjs"]
+
 [[recipe.desktop.step]]
 proc = "shell"
 cwd = "learnharness"
-run = ["node", "scripts/desktop-shell.mjs", "--url", "http://127.0.0.1:${port.server}", "--cdp", "${port.cdp}", "--user-data", "${dir.electron}"]
+run = ["node", "scripts/desktop-shell.mjs", "--url", "http://127.0.0.1:${port.server}", "--cdp", "${port.cdp}", "--user-data", "${dir.world}/electron"]
 ready = "http:cdp/json/version"
 
 # The app's whole suite and the engine's gate may run on whichever machine runs them best now, this one or a peer the
 # machine config names (lease's docs/placement.md): `lease run -- npm test` from learnharness/, and
 # `lease run -- .venv/bin/python tools/check.py learning` from the root. --place here keeps one on this machine. The peer
-# reads its own demo seed and the journal checkout's .venv in its home, as this machine does.
+# reads its own demo seed, and links the journal checkout's .venv in its home, as every checkout here does.
 [place.app-test]
 match = "npm test"
 tools = { node = "24." }
-prepare = "ln -sfn \"$HOME/dev/python/journal/.venv\" ../.venv && { [ \"$(cat node_modules/.lease-prepared 2>/dev/null)\" = \"$(git hash-object package-lock.json)\" ] || { npm ci --prefer-offline --no-audit --no-fund && node node_modules/esbuild/install.js && git hash-object package-lock.json > node_modules/.lease-prepared; }; }"
+prepare = "sh \"$(git rev-parse --show-toplevel)/learnharness/scripts/place-prepare.sh\""
 
 [place.engine-check]
-match = "python tools/check.py learning"
+match = ".venv/bin/python tools/check.py learning"   # the checkout's own: a peer has no activated venv
 tools = { node = "24." }
-prepare = "ln -sfn \"$HOME/dev/python/journal/.venv\" .venv && ( cd learnharness && { [ \"$(cat node_modules/.lease-prepared 2>/dev/null)\" = \"$(git hash-object package-lock.json)\" ] || { npm ci --prefer-offline --no-audit --no-fund && node node_modules/esbuild/install.js && git hash-object package-lock.json > node_modules/.lease-prepared; }; } )"
+prepare = "sh \"$(git rev-parse --show-toplevel)/learnharness/scripts/place-prepare.sh\""

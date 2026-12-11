@@ -5,6 +5,8 @@ __pycache__/
 
 # Virtualenv & environment files
 .venv/
+# A worktree links the journal checkout's .venv, a link the pattern above does not match.
+.venv
 venv/
 .env
 .env.*
