@@ -10,6 +10,7 @@ Concretely: first investigate and plan rigorously (asking the user design questi
 
 # Running Chiron
 
-On an agent machine (Edo's Mac, the OVH box) the app and its ports come only through `lease`, from the repository's `lease.toml`. Never pick a port or seed a world by hand. Settling the thread deletes every lease it got; `lease stop <lease>` sheds one until the next get, `lease rm <lease>` deletes it.
+On an agent machine (Edo's Mac, the OVH box) the app, the desktop app and their ports come only through `lease`, from the repository's `lease.toml`. Never pick a port or seed a world by hand. Settling the thread deletes every lease it got; `lease stop <lease>` sheds one until the next get, `lease rm <lease>` deletes it.
 
 - **The app:** `lease get app day=2026-11-08` runs `next dev` on this checkout's code against a demo world of its own, seeded from the Logbook's seed (`LH_DEMO_SEED` names another) with T3's Claude accounts shared into it, and prints `WEB`. `day` pins today for the app and the engine; it defaults to the seed's 8 Nov. Edits reload live. One runs per checkout: for another day, `lease rm` it and get it again.
+- **The desktop app:** `lease get desktop` (with `day=` too) builds the production server as the packaged app runs it, again whenever the source changed, starts it and opens the app's own Electron shell against it, and prints `CDP` (`puppeteer.connect({ browserURL: CDP })`) and `WEB`. On Linux the shell runs under `xvfb-run`. On a Mac its window shows until the desktop driver's hidden shell lands, so never get it on Edo's Mac before then.

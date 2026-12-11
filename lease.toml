@@ -30,3 +30,47 @@ proc = "web"
 cwd = "learnharness"
 run = ["node", "node_modules/next/dist/bin/next", "dev", "--port", "${port.web}", "--hostname", "127.0.0.1"]
 ready = "http:web/api/courses"
+
+# Chiron's desktop app as he runs it, the production server in its own Electron shell, against a demo world of its own,
+# with DevTools on a leased port: lease get desktop [day=YYYY-MM-DD]. Prints CDP, for puppeteer.connect({ browserURL }),
+# and WEB, the server. The build reruns when the app's source changes, and the server and shell restart after it.
+# It builds into this checkout's .next as the Spotlight launcher does, so one desktop lease runs per checkout.
+# On Linux the shell runs under xvfb-run; on a Mac its window shows until the desktop driver's hidden shell lands.
+[recipe.desktop]
+summary = "Chiron's production desktop app against a demo world of its own, CDP on a leased port: lease get desktop"
+params = { day = "2026-11-08" }
+dirs = ["world", "electron"]
+ports = ["server", "cdp"]
+env = { HOME = "${dir.world}/home", VAULT_DIR = "${dir.world}/vault", LH_DATA_DIR = "${dir.world}/data", LH_AUTH_FILE = "${dir.world}/data/auth.json", LH_IGNORE_ENV_KEYS = "1", LH_LEARNING_ENGINE = "${checkout}", LEARNING_TODAY = "${param.day}", NEXT_TELEMETRY_DISABLED = "1", PYTHONDONTWRITEBYTECODE = "1" }
+export = { CDP = "http://127.0.0.1:${port.cdp}", WEB = "http://127.0.0.1:${port.server}" }
+
+[[recipe.desktop.step]]
+job = "world"
+cwd = "learnharness"
+run = ["node", "scripts/demo-world.mjs", "${dir.world}"]
+env = { HOME = "${home}" }
+ready_within = 1800
+
+[[recipe.desktop.step]]
+job = "build"
+cwd = "learnharness"
+run = ["node", "scripts/desktop-build.mjs"]
+ready_within = 1800
+inputs = [
+  "learnharness/app/**", "learnharness/components/**", "learnharness/lib/**", "learnharness/src/**", "learnharness/public/**",
+  "learnharness/*.ts", "learnharness/*.json", "learnharness/*.mjs", "learnharness/scripts/build-server.mjs",
+  "learnharness/scripts/desktop-build.mjs", "learning/skills/tutor/references/**",
+]
+
+[[recipe.desktop.step]]
+proc = "server"
+cwd = "learnharness/.next/standalone"
+run = ["node", "server.js"]
+env = { NODE_ENV = "production", PORT = "${port.server}", HOSTNAME = "127.0.0.1" }
+ready = "http:server/api/courses"
+
+[[recipe.desktop.step]]
+proc = "shell"
+cwd = "learnharness"
+run = ["node", "scripts/desktop-shell.mjs", "--url", "http://127.0.0.1:${port.server}", "--cdp", "${port.cdp}", "--user-data", "${dir.electron}"]
+ready = "http:cdp/json/version"
