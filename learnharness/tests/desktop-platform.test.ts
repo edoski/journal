@@ -16,11 +16,27 @@ const mainRequire = createRequire(mainFile);
  * Then call the REAL createWindow with a stub Electron API and inspect its
  * constructor options. No rewritten copy of the production logic. */
 function windowOptions(env: Record<string, string> = {}) {
+	const win = shellWindow(env, 'createWindow("http://127.0.0.1:9000")');
+	// The options originate in a VM realm; normalize prototypes for assertions.
+	return JSON.parse(JSON.stringify(win.options));
+}
+
+function shellWindow(env: Record<string, string>, call: string, extra: Record<string, unknown> = {}) {
 	class FakeWindow {
 		constructor(readonly options: unknown) {}
-		webContents = { on() {}, setWindowOpenHandler() {} };
-		loadURL() {}
-		once() {}
+		urls: string[] = [];
+		throttled: boolean[] = [];
+		handlers: Record<string, () => void> = {};
+		webContents = { on() {}, setWindowOpenHandler() {}, setBackgroundThrottling: (on: boolean) => void this.throttled.push(on) };
+		loadURL(url: string) {
+			this.urls.push(decodeURIComponent(url));
+		}
+		once(event: string, handler: () => void) {
+			this.handlers[event] = handler;
+		}
+		isDestroyed() {
+			return false;
+		}
 	}
 	const electron = {
 		app: { setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {}, requestSingleInstanceLock: () => false, quit() {} },
@@ -33,9 +49,7 @@ function windowOptions(env: Record<string, string> = {}) {
 		__dirname: dirname(mainFile),
 	};
 	runInNewContext(mainSource, context, { filename: mainFile });
-	const win = runInNewContext('createWindow("http://127.0.0.1:9000")', context) as FakeWindow;
-	// The options originate in a VM realm; normalize prototypes for assertions.
-	return JSON.parse(JSON.stringify(win.options));
+	return runInNewContext(call, Object.assign(context, extra)) as FakeWindow;
 }
 
 describe("desktop window chrome", () => {
@@ -47,6 +61,22 @@ describe("desktop window chrome", () => {
 		assert.equal(options.webPreferences.contextIsolation, true);
 		assert.equal(options.webPreferences.sandbox, true);
 		assert.equal(options.webPreferences.nodeIntegration, false);
+	});
+
+	it("paints its frame and the Opening line before the server answers, unthrottled until it first shows", async () => {
+		let serverUp = () => {};
+		const until = new Promise<void>((resolve) => (serverUp = resolve));
+		const win = shellWindow({}, 'createWindow("http://127.0.0.1:9000", { until })', { until });
+		assert.equal((win.options as { webPreferences: { backgroundThrottling: boolean } }).webPreferences.backgroundThrottling, false);
+		assert.equal(win.urls.length, 1, "one page before the server is up");
+		assert.match(win.urls[0] ?? "", /^data:text\/html.*Opening Chiron…/s);
+		assert.match(win.urls[0] ?? "", /background:#141414/, "the theme's background, the frame's own");
+		win.handlers.show?.();
+		assert.deepEqual(win.throttled, [true], "throttled again once shown, as any window");
+		serverUp();
+		await until;
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.deepEqual(win.urls.slice(1), ["http://127.0.0.1:9000"], "the app's page once the server is up");
 	});
 
 	it("preload exposes its small API without exposing Node/Electron to the renderer", () => {

@@ -25,9 +25,9 @@ const { updateCheckout } = require("./update.cjs");
 const product = require.resolve("../../electron/product.cjs");
 const serverReady = require.resolve("../../electron/server-ready.cjs");
 const windowFrame = require.resolve("../../electron/window-frame.cjs");
-const { PRODUCT_NAME, DATA_FOLDER, nameApp } = require(product);
+const { PRODUCT_NAME, DATA_FOLDER, nameApp, compileCache } = require(product);
 const { waitForServer } = require(serverReady);
-const { WINDOW_FRAME } = require(windowFrame);
+const { WINDOW_FRAME, openingPage } = require(windowFrame);
 
 /** Clear of the Amoreg dev servers (3000 to 3210, 5173, 5733). */
 const PORT = Number(process.env.LH_LAUNCH_PORT) || 4747;
@@ -54,11 +54,12 @@ function launch({ checkout, bundle }) {
 	// both are named before Electron is ready.
 	process.env.LH_DEV_URL = url;
 	nameApp(app, process.env);
+	const compiled = compileCache(app);
 	const waiting = updatingWindow();
-	return start({ checkout, bundle, appDir, url, log, notify, notices, waiting }).catch((error) => fail(error.message, log, notices));
+	return start({ checkout, bundle, appDir, url, log, notify, notices, waiting, compiled }).catch((error) => fail(error.message, log, notices));
 }
 
-async function start({ checkout, bundle, appDir, url, log, notify, notices, waiting }) {
+async function start({ checkout, bundle, appDir, url, log, notify, notices, waiting, compiled }) {
 	const env = await shellEnvironment(log);
 	const update = await updateCheckout(checkout, { env, log });
 	if (update.skipped) notify(`Opened without updating: ${update.skipped}.`);
@@ -81,7 +82,7 @@ async function start({ checkout, bundle, appDir, url, log, notify, notices, wait
 	// The packaged app's capability, so no other program or web page can
 	// call the API: the shell sends it on the window's requests.
 	const secret = randomBytes(32).toString("hex");
-	const server = startServer({ appDir, checkout, env: { ...env, LH_DESKTOP_API_SECRET: secret }, pidFile, log });
+	const server = startServer({ appDir, checkout, env: { ...env, LH_DESKTOP_API_SECRET: secret, NODE_COMPILE_CACHE: compiled }, pidFile, log });
 	const ready = waitForServer(server, url, { timeoutMs: 120_000 });
 	ready.then(
 		() => log(`server up: ${url}`),
@@ -110,15 +111,10 @@ async function start({ checkout, bundle, appDir, url, log, notify, notices, wait
 function updatingWindow() {
 	let line = `Opening ${PRODUCT_NAME}…`;
 	let win = null;
-	const page = () =>
-		`data:text/html;charset=utf-8,${encodeURIComponent(
-			`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">` +
-				`<style>html{color-scheme:dark}body{margin:0;height:100vh;display:grid;place-items:center;background:${WINDOW_FRAME.backgroundColor};` +
-				`color:#a1a1a1;font:13px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;cursor:default;-webkit-user-select:none;-webkit-app-region:drag}</style>` +
-				`<body>${line}</body>`,
-		)}`;
+	const page = () => openingPage(line);
 	void app.whenReady().then(() => {
-		win = new BrowserWindow({ ...WINDOW_FRAME, title: PRODUCT_NAME, show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+		// A hidden renderer is throttled, which stalls its first paint (T3 Code's DesktopWindow.ts).
+		win = new BrowserWindow({ ...WINDOW_FRAME, title: PRODUCT_NAME, show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
 		win.once("ready-to-show", () => win.show());
 		void win.loadURL(page());
 		// The next window is the app's: this one closes once that one shows.

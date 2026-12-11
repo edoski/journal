@@ -18,13 +18,18 @@ function httpAnswers(url) {
 	});
 }
 
+/** The first check asks the API, which the proxy answers without a page:
+ *  the window's own first page is the server's first render, instead of
+ *  waiting behind a render of the same page for the check (1.3 s cold). */
+const answersWithoutAPage = (url) => httpAnswers(new URL("/api/", url).href);
+
 /**
  * @param {{stdout: NodeJS.ReadableStream, once: Function, off: Function}} child
  * @param {string} url
  * @param {{timeoutMs?: number, check?: (url: string) => Promise<void>}} [options]
  * @returns {Promise<void>}
  */
-function waitForServer(child, url, { timeoutMs = 30_000, check = httpAnswers } = {}) {
+function waitForServer(child, url, { timeoutMs = 30_000, check = answersWithoutAPage } = {}) {
 	return new Promise((resolve, reject) => {
 		let seen = "";
 		let settled = false;
