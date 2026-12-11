@@ -71,6 +71,31 @@ function updateJob(id: string, patch: JobPatch): JobRecord | null {
 	return next;
 }
 
+/** Each job record as last parsed, by its file's stamp (a write replaces
+ *  the file whole, so it moves the inode), on `globalThis` so every route's
+ *  copy of this module shares it: the activity feed lists every session's
+ *  jobs on each read, and parsed every job file once per session. */
+function keptJobs(): Map<string, { stamp: string; job: JobRecord | null }> {
+	const g = globalThis as typeof globalThis & { __lhKeptJobs?: Map<string, { stamp: string; job: JobRecord | null }> };
+	return (g.__lhKeptJobs ??= new Map());
+}
+
+function stampedJob(id: string): JobRecord | null {
+	let stamp: string;
+	try {
+		const s = fs.statSync(jobFile(id), { bigint: true });
+		stamp = `${s.ino}:${s.size}:${s.mtimeNs}`;
+	} catch {
+		keptJobs().delete(id);
+		return null;
+	}
+	const kept = keptJobs().get(id);
+	if (kept?.stamp === stamp) return kept.job;
+	const job = getJob(id);
+	keptJobs().set(id, { stamp, job });
+	return job;
+}
+
 /** All jobs for a chat, newest activity first. */
 function listJobs(chatId: string): JobRecord[] {
 	try {
@@ -78,8 +103,9 @@ function listJobs(chatId: string): JobRecord[] {
 		return fs
 			.readdirSync(JOBS_DIR)
 			.filter((f) => f.endsWith(".json"))
-			.map((f) => getJob(f.slice(0, -5)))
+			.map((f) => stampedJob(f.slice(0, -5)))
 			.filter((j): j is JobRecord => j !== null && j.chatId === chatId)
+			.map((j) => ({ ...j }))
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 	} catch {
 		return [];

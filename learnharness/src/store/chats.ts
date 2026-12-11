@@ -87,88 +87,145 @@ function getChat(id: string): ChatRecord | null {
 	return parsed as ChatRecord;
 }
 
+/** A record file's identity: the store replaces a record whole on every
+ *  write (writeFileAtomicSync), so a write moves its inode, and an edit in
+ *  place its size or time. Null when it is gone. */
+function fileStamp(file: string): string | null {
+	try {
+		const s = fs.statSync(file, { bigint: true });
+		return `${s.ino}:${s.size}:${s.mtimeNs}`;
+	} catch {
+		return null;
+	}
+}
+
+/** One session's list summary as its record makes it, before the list's
+ *  cross-session fold (`closedByNewerWork`), and the work it did. */
+interface Summarised {
+	key: string;
+	summary: ChatSummary | null;
+	work: Work;
+}
+
+/** Each session's summary, kept by its file's stamp and the study day
+ *  (`endedBy` reads yesterday), on `globalThis` so every route's copy of
+ *  this module shares it. A list read then parses only the records written
+ *  since the last one (speed study, 23 Nov 2026: every list read re-read
+ *  and re-folded all 99 records, 14 to 26 ms of blocked event loop per
+ *  call, so parallel reads queued behind it). */
+function keptSummaries(): Map<string, Summarised> {
+	const g = globalThis as typeof globalThis & { __lhChatSummaries?: Map<string, Summarised> };
+	return (g.__lhChatSummaries ??= new Map());
+}
+
 function listChats(): ChatSummary[] {
 	try {
 		fs.mkdirSync(PATHS.chats, { recursive: true });
-		const work = new Map<string, Work>();
-		const listed = fs
+		const kept = keptSummaries();
+		const day = localDay(yesterday());
+		const ids = fs
 			.readdirSync(PATHS.chats)
 			.filter((f) => f.endsWith(".json"))
-			.map((f) => getChat(f.slice(0, -5)))
-			// Older records may still carry the retired graph extraction's
-			// usage log (`extractions`); it stays out of the list too.
-			.filter((r): r is ChatRecord & { extractions?: unknown } => r !== null)
-			.map(({ messages, tree, turns, extractions: _extractions, digest: _digest, ...summary }) => {
-				// Per-record isolation (Wave B): a record whose messages fail the
-				// projection (e.g. pre-Wave-B UIMessage-format scratch — the
-				// zero-back-compat wipe makes these "corrupt") must not blank the
-				// whole sidebar — same isolation getChat's per-file catch gives.
-				try {
-					work.set(summary.id, workOf(messages));
-					// Its own topics follow what it did: the task it took up (round 15,
-					// m4), else the lesson its plan took up (round 16, M4), else the ones
-					// it was started on or named after, else for practice its first
-					// problem's; one named with no topic (Ask the tutor) the topics its
-					// saved answers were on, never the words of his question (round 16,
-					// M3); a lesson none, until its plan names one (round 7).
-					const kind = sessionModeOf(messages, summary.kind);
-					const tasked = sessionTaskTopicsOf(messages);
-					const taken = lessonTakenUp({ ...summary, messages });
-					const own = tasked.length > 0 ? tasked : taken ? [taken] : summary.topics?.length ? summary.topics : kind === "practice" ? firstProblemTopicsOf(messages) : summary.named ? savedAnswerTopicsOf(messages) : [];
-					const stepsOn = stepsOnOf({ ...summary, messages }, own);
-					return {
-						// turns stay out of the list payload (list =
-						// summaries; usage aggregates ride the full record, the picker
-						// never needs them).
-						...summary,
-						// Its one name on every surface (round 15, m5).
-						title: sessionTitleOf({ ...summary, messages }),
-						// The mode now, folded over the transcript from the
-						// mode an older record stored at creation.
-						kind,
-						messageCount: messages.length,
-						// Record-derived status for the session picker: phase from the
-						// transcript's explicit events (probe_done concluded / verdict
-						// accepted — docs/probe-teach-split.md §4), pending question
-						// from the native dangling-call scan. Wave D: both folds read
-						// the NATIVE record (core/phases.ts phaseAt3Lh +
-						// native-messages.ts danglingQuestionOf). Liveness (busy) is
-						// NOT record-derived — the API route merges it (ChatListItem).
-						phase: phaseAt3Lh(messages),
-						// A question Done for today left waits too, though it is posed
-						// again only when he opens the session (reposeLeftQuestions).
-						pendingQuestion: danglingQuestionOf(messages) !== null || leftQuestionRepose(messages).length > 0,
-						// A posed problem with no conclude (the sidebar's "Problem
-						// waiting"); only practice poses, and a handoff to teaching
-						// is refused while one is active.
-						pendingProblem: activeProblemOf(messages) !== null,
-						topics: [...new Set([...(summary.topics ?? []), ...sessionTopicsOf(messages), ...own])],
-						ownTopics: own,
-						// The tutor's offer to go on, one of whose options stops for today, asks nothing of him: left where it is (round 18, m4).
-						ended: offersStop(messages) ? "left" : endedBy(sessionEndOf(messages, tree, summary.kind), summary.updatedAt, danglingQuestionOf(messages) !== null || leftQuestionRepose(messages).length > 0 || activeProblemOf(messages) !== null),
-						...(stoppedByHim(messages) ? { stopped: true as const } : {}),
-						...(failedResponseAtEnd(messages) ? { failed: true as const } : {}),
-						...(learnerWords(messages).length <= 1 ? { untouched: true as const } : {}),
-						tasks: sessionTasksOf(messages),
-						...((t) => (t ? { taskTitle: t } : {}))(sessionTaskTitleOf(messages)),
-						// An Ask session that ran his review is that review (round 19, M5).
-						review: openedAsReview({ title: summary.title, topics: summary.topics, messages }) || answeredAsReview({ ...summary, kind, messages }),
-						...((on) => (on ? { stepsOn: on } : {}))(stepsOn),
-						...((on) => (on.length > 0 ? { openOn: on } : {}))(openOn(messages, own, stepsOn)),
-						...((moved) => (moved.length > 0 ? { startsMoved: moved } : {}))([...new Set([...startsMovedOf(messages), ...(summary.startsMoved ?? [])])]),
-						studied: studiedIn(messages),
-						...inputTimes(messages),
-					};
-				} catch (err) {
-					console.error(`[chat ${summary.id}] summary projection failed:`, err);
-					return null;
+			.map((f) => f.slice(0, -5));
+		const present = new Set(ids);
+		for (const id of kept.keys()) if (!present.has(id)) kept.delete(id);
+		const work = new Map<string, Work>();
+		const listed = ids
+			.map((id) => {
+				const stamp = fileStamp(chatFile(id));
+				if (stamp === null) return null;
+				const key = `${stamp} ${day}`;
+				let found = kept.get(id);
+				if (found?.key !== key) {
+					const record = getChat(id);
+					if (!record) return null;
+					found = { ...summarise(record), key };
+					kept.set(id, found);
 				}
+				if (!found.summary) return null;
+				work.set(id, found.work);
+				return found.summary;
 			})
 			.filter((s) => s !== null)
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 		return listed.map((s) => closedByNewerWork(s, listed, work));
 	} catch {
 		return [];
+	}
+}
+
+/** One record's list summary (`listChats`), or a null summary when its
+ *  messages fail the projection. Pure but for the study day `endedBy` reads. */
+function summarise(record: ChatRecord & { extractions?: unknown }): Omit<Summarised, "key"> {
+	// Older records may still carry the retired graph extraction's
+	// usage log (`extractions`); it stays out of the list too.
+	const { messages, tree, turns: _turns, extractions: _extractions, digest: _digest, ...summary } = record;
+	// Per-record isolation (Wave B): a record whose messages fail the
+	// projection (e.g. pre-Wave-B UIMessage-format scratch — the
+	// zero-back-compat wipe makes these "corrupt") must not blank the
+	// whole sidebar — same isolation getChat's per-file catch gives.
+	try {
+		const work = workOf(messages);
+		// Its own topics follow what it did: the task it took up (round 15,
+		// m4), else the lesson its plan took up (round 16, M4), else the ones
+		// it was started on or named after, else for practice its first
+		// problem's; one named with no topic (Ask the tutor) the topics its
+		// saved answers were on, never the words of his question (round 16,
+		// M3); a lesson none, until its plan names one (round 7).
+		const kind = sessionModeOf(messages, summary.kind);
+		const tasked = sessionTaskTopicsOf(messages);
+		const taken = lessonTakenUp({ ...summary, messages });
+		const own = tasked.length > 0 ? tasked : taken ? [taken] : summary.topics?.length ? summary.topics : kind === "practice" ? firstProblemTopicsOf(messages) : summary.named ? savedAnswerTopicsOf(messages) : [];
+		const stepsOn = stepsOnOf({ ...summary, messages }, own);
+		return {
+			work,
+			summary: {
+				// turns stay out of the list payload (list =
+				// summaries; usage aggregates ride the full record, the picker
+				// never needs them).
+				...summary,
+				// Its one name on every surface (round 15, m5).
+				title: sessionTitleOf({ ...summary, messages }),
+				// The mode now, folded over the transcript from the
+				// mode an older record stored at creation.
+				kind,
+				messageCount: messages.length,
+				// Record-derived status for the session picker: phase from the
+				// transcript's explicit events (probe_done concluded / verdict
+				// accepted — docs/probe-teach-split.md §4), pending question
+				// from the native dangling-call scan. Wave D: both folds read
+				// the NATIVE record (core/phases.ts phaseAt3Lh +
+				// native-messages.ts danglingQuestionOf). Liveness (busy) is
+				// NOT record-derived — the API route merges it (ChatListItem).
+				phase: phaseAt3Lh(messages),
+				// A question Done for today left waits too, though it is posed
+				// again only when he opens the session (reposeLeftQuestions).
+				pendingQuestion: danglingQuestionOf(messages) !== null || leftQuestionRepose(messages).length > 0,
+				// A posed problem with no conclude (the sidebar's "Problem
+				// waiting"); only practice poses, and a handoff to teaching
+				// is refused while one is active.
+				pendingProblem: activeProblemOf(messages) !== null,
+				topics: [...new Set([...(summary.topics ?? []), ...sessionTopicsOf(messages), ...own])],
+				ownTopics: own,
+				// The tutor's offer to go on, one of whose options stops for today, asks nothing of him: left where it is (round 18, m4).
+				ended: offersStop(messages) ? "left" : endedBy(sessionEndOf(messages, tree, summary.kind), summary.updatedAt, danglingQuestionOf(messages) !== null || leftQuestionRepose(messages).length > 0 || activeProblemOf(messages) !== null),
+				...(stoppedByHim(messages) ? { stopped: true as const } : {}),
+				...(failedResponseAtEnd(messages) ? { failed: true as const } : {}),
+				...(learnerWords(messages).length <= 1 ? { untouched: true as const } : {}),
+				tasks: sessionTasksOf(messages),
+				...((t) => (t ? { taskTitle: t } : {}))(sessionTaskTitleOf(messages)),
+				// An Ask session that ran his review is that review (round 19, M5).
+				review: openedAsReview({ title: summary.title, topics: summary.topics, messages }) || answeredAsReview({ ...summary, kind, messages }),
+				...((on) => (on ? { stepsOn: on } : {}))(stepsOn),
+				...((on) => (on.length > 0 ? { openOn: on } : {}))(openOn(messages, own, stepsOn)),
+				...((moved) => (moved.length > 0 ? { startsMoved: moved } : {}))([...new Set([...startsMovedOf(messages), ...(summary.startsMoved ?? [])])]),
+				studied: studiedIn(messages),
+				...inputTimes(messages),
+			},
+		};
+	} catch (err) {
+		console.error(`[chat ${summary.id}] summary projection failed:`, err);
+		return { work: { last: 0, answered: new Map(), tasked: new Map() }, summary: null };
 	}
 }
 
@@ -240,10 +297,19 @@ function closedByNewerWork(chat: ChatSummary, all: readonly ChatSummary[], work:
  *  turn", with its dot, in Sessions and on its topic page). */
 function endedBy(ended: SessionEnd, updatedAt: string, waits: boolean): SessionEnd {
 	if (ended === "left" || (ended !== "mid-lesson" && !waits)) return ended;
-	const day = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-	const yesterday = studyNow();
-	yesterday.setDate(yesterday.getDate() - 1);
-	return day(new Date(updatedAt)) < day(yesterday) ? "left" : ended;
+	return localDay(new Date(updatedAt)) < localDay(yesterday()) ? "left" : ended;
+}
+
+/** A moment's local calendar day, YYYY-MM-DD. */
+function localDay(d: Date): string {
+	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** The day before the study day, at this moment of it. */
+function yesterday(): Date {
+	const at = studyNow();
+	at.setDate(at.getDate() - 1);
+	return at;
 }
 
 /** When his input in a session came: its newest, and every local day it
