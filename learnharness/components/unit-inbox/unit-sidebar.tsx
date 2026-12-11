@@ -206,8 +206,9 @@ export function UnitSidebar() {
 							<HouseIcon aria-hidden className="size-4 shrink-0" />
 							Home
 						</Link>
+						{/* In the Mac app the toggle beside the traffic lights closes it (`SidebarToggle`). */}
 						<Hint label="Close sidebar" action="toggle-sidebar">
-							<Button variant="quiet" size="icon-bar" aria-label="Close sidebar" onClick={toggle} className="lh-no-drag">
+							<Button variant="quiet" size="icon-bar" aria-label="Close sidebar" onClick={toggle} className="lh-no-drag lh-browser-only">
 								<PanelLeftCloseIcon />
 							</Button>
 						</Hint>
@@ -224,8 +225,8 @@ export function UnitSidebar() {
 							<CalendarDaysIcon aria-hidden className="size-4 shrink-0" />
 							Calendar
 						</Link>
-						{/* Ends where Home's and Search's fills end, before their buttons. */}
-						<span aria-hidden className="size-7 shrink-0" />
+						{/* Ends where Home's fill ends, before its Close sidebar. */}
+						<span aria-hidden className="lh-browser-only size-7 shrink-0" />
 					</div>
 
 					<div data-slot="sidebar-header" className="flex shrink-0 items-center gap-1 px-2">
