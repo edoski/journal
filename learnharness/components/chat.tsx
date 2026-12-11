@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useChatSession } from "@/components/session";
 import { droppedError, visibleQueuedSteers } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -15,12 +15,8 @@ import {
 	ConversationContent,
 	ConversationEmptyState,
 } from "@/components/ai-elements/conversation";
-import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { AnswerMarksProvider, DisputeDialog, disputedRows, type DisputeDraft, type DisputeTarget } from "@/components/answer-mark";
 import { useAnswerMarks } from "@/components/answer-marks-fetch";
-import { MalformedQuestion } from "@/components/malformed-question";
-import { artifactRenderers } from "@/components/artifacts";
-import { SubagentSteerCard } from "@/components/artifacts/steer-card";
 import { sentPhotos, usePhotoDraft, type PendingPhoto } from "@/components/photos";
 import { useEnterSubmits } from "@/components/enter-submits";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
@@ -33,10 +29,8 @@ import { deletedInThisWindow, useServerEvent, useServerResync } from "@/componen
 import { useSessionBusy } from "@/components/lesson/session-busy";
 import {
 	firstSourceTextParts,
-	messageAnchorId,
 	sessionModeOf,
 	taskSessionOf,
-	textPartMessageId,
 	kbdEventForAction as kbdEventForChat,
 	type ChatInput,
 	type LhMessage,
@@ -46,11 +40,10 @@ import { MermaidOverlay, SessionMermaidContext } from "@/components/session-over
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
 import { SessionFind } from "@/components/session-find";
 import { SessionMessageNavigation } from "@/components/session-navigation";
-import { GraphContextCard, type GraphContextData } from "@/components/graph-context-card";
 import { TopBar } from "@/components/top-bar";
 import { CourseLinkBanner } from "@/components/course-link-banner";
-import type { ArtifactPartProps, Confidence, Photo, JobRecord, LessonPlace, PracticeRequest, PracticeRequestDetails, QuestionAnswerData } from "@/src/core";
-import type { ContinuedTask, CourseLink, DisputeDetails, LhViewMessage, MarkRow, SessionMode } from "@/src/core";
+import type { Confidence, Photo, JobRecord, LessonPlace, PracticeRequest, QuestionAnswerData } from "@/src/core";
+import type { CourseLink, LhViewMessage, MarkRow, SessionMode } from "@/src/core";
 import {
 	activeProblemOf,
 	gaveUpOn,
@@ -77,15 +70,13 @@ import { ActiveProblemContext } from "@/components/lesson/active-problem";
 import { LessonTopBar, crumbEnd } from "@/components/lesson/lesson-top-bar";
 import { courseHref, unitHref } from "@/components/unit-inbox/unit-href";
 import { LessonRoadmap } from "@/components/lesson/lesson-roadmap";
-import { lessonRoadmapSteps, partKey, stepAnchors } from "@/components/lesson/roadmap-facts";
+import { lessonRoadmapSteps, stepAnchors } from "@/components/lesson/roadmap-facts";
 import { scrollSessionTarget } from "@/components/session-navigation";
 import { ActivityLine } from "@/components/lesson/activity-line";
 import { TurnError } from "@/components/lesson/turn-error";
 import { isCourseDeletedRefusal, isSignedOutLine, parseProviderKeyRefusal, refusalWatch, turnErrorText, UNREACHABLE_APP } from "@/components/lesson/turn-error-text";
 import { pausePlaceholder, practicePause } from "@/components/lesson/practice-pause";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
-import { SectionBreak } from "@/components/lesson/section-break";
-import { TaskContinueLine } from "@/components/lesson/task-continue-line";
 import { LESSON_COLUMN } from "@/components/lesson/lesson-column";
 import { followTarget, replyStart, type ReplyAnchor } from "@/components/lesson/reading-position";
 import { replyKey, ScrollCueButton } from "@/components/lesson/scroll-cue";
@@ -96,16 +87,15 @@ import { LESSON_WORDS, shortDay } from "@/components/study-words";
 import { carriedFor, carriedForm, carryBox, carryWords, forgetClosedBoxes, joinAsTyped, keepForNewLesson, keepWords, keptWords, leftDraftAt, leftDraftOf, takeCarry, takeKeptPhotos, takeLessonBoxes } from "@/components/lesson/kept-drafts";
 import { ReplyCut } from "@/components/lesson/reply-cut";
 import { landFocus, readingKeyScroll } from "@/components/lesson/focus-home";
-import { DoneTonightButton, DoneTonightLine, doneTonightGone, focusAfterDone } from "@/components/lesson/done-tonight";
+import { DoneTonightButton, doneTonightGone, focusAfterDone } from "@/components/lesson/done-tonight";
 import { marksBeforeDone } from "@/components/lesson/marks-before-done";
 import { courseDeletedBy, CourseGoneLine } from "@/components/lesson/course-gone";
 import { CourseUnreadableLine } from "@/components/lesson/course-unreadable";
 import { ProseComposer, proseBox, proseOpenKey, type ProseOpen } from "@/components/lesson/prose/prose-composer";
 import { ProseAnswerProvider, useProseAnswer } from "@/components/lesson/prose/prose-answer";
-import { ProseQuestion } from "@/components/lesson/prose/prose-question";
 import { askedAgain, askedAsideOf, leftAskedBelow, leftOpenOf, reaskedFrom, spokenAbove } from "@/components/lesson/prose/prose-question-data";
-import { DisputeBubble, problemStatement, ProseConclude, ProseProblem, RequestBubble, ThinkingBubble, type PracticeThinkingData } from "@/components/lesson/prose/prose-practice";
-import { LearnerBubble } from "@/components/lesson/prose/learner-bubble";
+import { problemStatement } from "@/components/lesson/prose/prose-practice";
+import { rowFacts, TranscriptRow, type TranscriptFacts } from "@/components/lesson/transcript-row";
 import { focusWhereHeTypes } from "@/components/ui/overlay";
 
 /** The chat routes' answer for a deleted lesson: TurnError reads it as
@@ -145,21 +135,6 @@ export function retryFailedResponse(
 ): void {
 	submittedDraft.current = null;
 	void send({ type: "retry" });
-}
-
-/** A wake-pipeline steer message: user-role delivery whose metadata marks it
- * as a sub-agent result — rendered as an artifact card, never a bubble. */
-/** The task his Continue picked up, as its marker names it: its title,
- *  step and the part's text, or null for any other message and for a
- *  marker that names none. */
-function continuedTaskIn(m: LhViewMessage): ContinuedTask | null {
-	if (m.role !== "user") return null;
-	const data = m.parts.find((p) => p.type === "data-task-continue")?.data as Partial<ContinuedTask> | undefined;
-	return typeof data?.title === "string" ? { title: data.title, step: data.step ?? null, passage: data.passage ?? null } : null;
-}
-
-function isSubagentSteer(m: LhViewMessage): boolean {
-	return (m.metadata as { subagentResult?: unknown } | undefined)?.subagentResult != null;
 }
 
 /**
@@ -1515,6 +1490,31 @@ export function Chat({
 	// card stays out, so the problem reads once).
 	const activeProblemCallId = activeProblem?.toolCallId ?? null;
 
+	// What each transcript row draws beyond its message: a row draws again
+	// only when its own facts change (transcript-row.tsx).
+	const transcriptFacts: TranscriptFacts = {
+		messages,
+		resumedBefore,
+		resumedDay: resumed ? shortDay(resumed.day) : null,
+		openingAt,
+		anchors,
+		sourceTextParts,
+		malformed: busy ? null : malformedQuestions,
+		pendingCallId: pending?.toolCallId ?? null,
+		reasked,
+		leftBelow,
+		spoken,
+		activeProblemCallId,
+		doneMarks,
+		courseGone,
+	};
+	const retryMalformedRef = useRef<(call: { messageId: string; contentIndex: number; toolCallId: string }) => void>(() => {});
+	retryMalformedRef.current = (call) => {
+		draftRef.current = null;
+		void send({ type: "retry-question", ...call });
+	};
+	const retryMalformed = useCallback((call: { messageId: string; contentIndex: number; toolCallId: string }) => retryMalformedRef.current(call), []);
+
 	// The lesson opens at the latest turn (findings 19): math, diagrams and
 	// the dock settle after the first paint and leave the scroller short of
 	// the bottom; one pass once they have settled.
@@ -1633,27 +1633,38 @@ export function Chat({
 	// The trail's last words after the topic crumb (`crumbEnd`).
 	const endWords = topicCrumb ? crumbEnd(topicCrumb.title, titleText) : titleText;
 
+	// The contexts the transcript's rows read keep one value while nothing
+	// in them changed, so a streamed chunk draws no settled row through
+	// them (transcript-row.tsx).
+	const sendRef = useRef(send);
+	sendRef.current = send;
+	const chatActions = useMemo(
+		() => ({
+			chatId,
+			syncFromServer,
+			sendText: (t: string) => {
+				void sendRef.current({ type: "text", text: t });
+			},
+			openSetup: () => setSetupOpen(true),
+		}),
+		[chatId, syncFromServer],
+	);
+	const mermaidActions = useMemo(
+		() => ({
+			openMermaid: setMermaidFocus,
+			openFigure: (svg: string, inverted: boolean) => setFigureFocus({ svg, inverted }),
+			openPhoto: setPhotoFocus,
+		}),
+		[],
+	);
+	const marksValue = useMemo(() => ({ marks, onDispute: (answerId: string, rowId?: string) => setDisputing({ answerId, rowId }), canDispute }), [marks, canDispute]);
+
 	return (
-		<ChatActionsContext.Provider
-			value={{
-				chatId,
-				syncFromServer,
-				sendText: (t: string) => {
-					void send({ type: "text", text: t });
-				},
-				openSetup: () => setSetupOpen(true),
-			}}
-		>
-		<SessionMermaidContext.Provider
-			value={{
-				openMermaid: setMermaidFocus,
-				openFigure: (svg, inverted) => setFigureFocus({ svg, inverted }),
-				openPhoto: setPhotoFocus,
-			}}
-		>
+		<ChatActionsContext.Provider value={chatActions}>
+		<SessionMermaidContext.Provider value={mermaidActions}>
 		<JobsContext.Provider value={jobs}>
 		<ActiveProblemContext.Provider value={activeProblemCallId}>
-		<AnswerMarksProvider value={{ marks, onDispute: (answerId, rowId) => setDisputing({ answerId, rowId }), canDispute }}>
+		<AnswerMarksProvider value={marksValue}>
 		<ProseAnswerProvider value={proseAnswer}>
 		{/* The session surface: the transcript column (header + scroller) and
 		    the plan-tree panel as full-height SIBLINGS — the panel spans top to
@@ -1757,187 +1768,9 @@ export function Chat({
 								/>
 							)}
 
-							{messages.map((m, mi) => [
-								m.id === resumedBefore && <SectionBreak key={`resumed-${m.id}`} testId="resumed-day" label={shortDay(resumed!.day)} />,
-								m.role === "user" && isSubagentSteer(m) ? (
-									// Sub-agent delivery (wake-pipeline steer): NO message bubble — the
-									// artifact card sits in the transcript column directly, full width
-									// and centered like the teacher's artifacts (contracts.ts "THE ASYNC
-									// PROTOCOL" §4). Key fallback: legacy transcripts (pre id-hygiene)
-									// can still hold empty ids — the index keeps keys unique for them.
-									<SubagentSteerCard key={m.id || `m-${mi}`} message={m} figures="inline" />
-								) : mi === openingAt ? (
-								// The app's opening words for a pressed start (Start,
-								// Review, a topic's name) are its instruction to the
-								// tutor, not his message: no bubble (round 9).
-								null
-							) : continuedTaskIn(m) ? (
-								// His Continue on a task: where he picks it up, before the
-								// tutor's turn writes the step out (round 17, M8).
-								<TaskContinueLine key={m.id || `m-${mi}`} {...continuedTaskIn(m)!} />
-							) : m.role === "user" && m.parts.some((p) => p.type === "data-session-resume" || p.type === "data-task-continue" || p.type === "data-probe-handoff" || p.type === "data-mode-handoff") ? (
-								// The seams between the opening questions, planning, teaching
-								// and practice draw nothing: the lesson names no phase (Edo,
-								// 14 Nov 2026), and where he is in the plan is the top bar's
-								// roadmap. Never a user bubble: the markers are scaffolding.
-								null
-							) : m.role === "user" && m.parts.length > 0 && m.parts.every((p) => p.type.startsWith("data-")) ? (
-								// Marker cards (custom messages, 2026-10-04): user-side
-								// scaffolding — the graph-context pick, the practice
-								// thinking trace — render as cards in the transcript
-								// column directly, NO chat bubble (the subagent-steer
-								// precedent). The user branch below renders text only;
-								// without this hoist a data-only message read as an
-								// EMPTY bubble (owner report, 2026-10-04).
-								<Fragment key={m.id || `m-${mi}`}>
-									{m.parts.map((part, pi) => {
-										switch (part.type) {
-											case "data-graph-context":
-												return <GraphContextCard key={pi} data={part.data as GraphContextData} />;
-											case "data-practice-thinking":
-												return <ThinkingBubble key={pi} data={part.data as PracticeThinkingData} />;
-											case "data-practice-request":
-												return <RequestBubble key={pi} data={part.data as PracticeRequestDetails} />;
-											case "data-practice-next":
-												// The learner's move-on signal (owner round 16).
-												return <SectionBreak key={pi} testId="practice-next-line" label="Next problem" />;
-											case "data-done-tonight":
-												return (
-													<Fragment key={pi}>
-														{doneMarks.before.get(mi)?.map(({ message, part: at }) => {
-															const conclude = messages[message]!.parts[at]!;
-															return <ProseConclude key={`${message}:${at}`} toolCallId={conclude.toolCallId!} input={conclude.input} output={conclude.output} reveal={conclude.reveal} state={conclude.state} />;
-														})}
-														<DoneTonightLine />
-													</Fragment>
-												);
-											case "data-dispute":
-												return <DisputeBubble key={pi} data={part.data as DisputeDetails} />;
-											// Compaction (the moment and the cut) is the tutor's
-											// bookkeeping and draws nothing (round 8).
-											default:
-												return null;
-										}
-									})}
-								</Fragment>
-							) : (
-									<Fragment key={m.id || `m-${mi}`}>
-									{m.role === "user" ? (
-										// His words: a bubble on the right, with the mark of an
-										// answer he gave in words (HIS_MESSAGE) under it.
-										<LearnerBubble text={m.parts.filter((p) => p.type === "text").map((p) => p.text).join("\n")} photos={m.parts.filter((p) => p.type === "photos").flatMap((p) => p.data as Photo[])} markId={m.id} />
-									) : (
-									<Message from="assistant" className="max-w-full">
-									{/* Visible overflow: a quiet row's hover fill reaches past the
-									    text's edge (choice rows, disclosures), and the clip cut its
-									    rounded corners square. Wide math and tables scroll in their
-									    own boxes. */}
-									<MessageContent className="w-full overflow-visible">
-											{m.parts.map((part, pi) => {
-												// Where a plan step was first taught (roadmap-facts.ts):
-												// the roadmap's step opens the transcript here.
-												const stepAnchor = anchors.get(partKey(mi, pi));
-												// A tool call that errored BACK TO THE AGENT (validation
-												// failure, malformed args) is invisible work — the agent
-												// reads the error and retries. Owner ruling 2026-09-26:
-												// surface the retry loop as one quiet line, any tool,
-												// instead of silence (question tools used to render null,
-												// so a flailing quiz loop read as a stall). Aborts are
-												// terminal — nothing retries — so they stay silent.
-												if (
-													part.state === "output-error" &&
-													part.type.startsWith("tool-") &&
-													part.errorText !== "Operation aborted"
-												) {
-													// The lesson keeps the agent's retry loop out of the
-													// column: the turn's own activity line covers it.
-													return null;
-												}
-												switch (part.type) {
-													case "text": {
-														const sourceId = textPartMessageId(part.id);
-														const anchor = sourceId && sourceTextParts.get(sourceId) === part.id ? messageAnchorId(sourceId) : undefined;
-														return (
-															<div key={part.id || pi} id={anchor} data-source-message-id={sourceId ?? undefined} data-step-anchor={stepAnchor} className="lh-source-passage">
-																<MessageResponse>{part.text}</MessageResponse>
-															</div>
-														);
-													}
-													case "reasoning":
-														// Agent chrome out (owner): the tutor's thinking never
-														// shows in the lesson.
-														return null;
-													case "step-start":
-														return null;
-													case "data-plan-block":
-														// The plan lives in the top bar's roadmap; the
-														// tutor's own words introduce it here.
-														return null;
-													// quiz/probe: the removed multiple-choice tools, drawn as
-													// an answered question when an old transcript holds one.
-													case "tool-quiz":
-													case "tool-probe":
-													case "tool-ask_user_question":
-													case "tool-explain":
-													case "tool-recall": {
-														const malformed = !busy && malformedQuestions.find(call => call.messageId === part.sourceMessageId && call.contentIndex === part.sourceContentIndex && call.toolCallId === part.toolCallId);
-														if (malformed) return <MalformedQuestion key={pi} disabled={!!pending}
-															reason={pending ? "Answer or discard the remaining question first." : undefined}
-															onRetry={() => {
-																draftRef.current = null;
-																void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
-															}} />;
-														// The question is the end of the tutor's message, open
-														// or answered (prose-question.tsx).
-														return (
-															<ProseQuestion
-																key={pi}
-																tool={part.type.slice("tool-".length)}
-																toolCallId={part.toolCallId!}
-																input={part.input}
-																output={part.state === "output-available" ? (part.output as QuestionAnswerData) : undefined}
-																photos={part.photos as Photo[] | undefined}
-																open={pending?.toolCallId === part.toolCallId && part.state !== "output-available"}
-																history={courseGone}
-																stepAnchor={stepAnchor}
-																repeat={reasked.has(part.toolCallId!)}
-																askedBelow={leftBelow.has(part.toolCallId!)}
-																spoken={spoken.has(part.toolCallId!)}
-															/>
-														);
-													}
-													default: {
-														// A tool call being WRITTEN (owner, streaming round 2026-10-01):
-														// input-streaming spans the whole execution, and the turn's one
-														// working line below says what the tutor is doing (round 16, m1:
-														// a line per running tool stacked). On settling, the registry's
-														// card takes over below.
-														if (part.type.startsWith("tool-") && part.state === "input-streaming") return null;
-														// A problem is the tutor's words, its end a mark and a
-														// disclosure (prose-practice.tsx).
-														if (part.type === "tool-problem") {
-															return <ProseProblem key={pi} input={part.input} active={!courseGone && part.toolCallId === activeProblemCallId} />;
-														}
-														if (part.type === "tool-conclude") {
-															if (doneMarks.moved.has(partKey(mi, pi))) return null;
-															return <ProseConclude key={pi} toolCallId={part.toolCallId!} input={part.input} output={part.output} reveal={part.reveal} state={part.state} />;
-														}
-														// Artifact extension point (contracts.ts): job
-														// parts and future artifacts render via the
-														// registry — add renderers there, not here.
-														if (part.type.startsWith("tool-")) {
-															const Renderer = artifactRenderers[part.type.slice("tool-".length)];
-															if (Renderer) return <Renderer key={pi} part={part as ArtifactPartProps["part"]} />;
-														}
-														return null;
-													}
-												}
-											})}
-										</MessageContent>
-									</Message>
-									)}
-								</Fragment>
-							)])}
+							{messages.map((m, mi) => (
+								<TranscriptRow key={m.id || `m-${mi}`} m={m} mi={mi} facts={rowFacts(m, mi, transcriptFacts)} onRetryMalformed={retryMalformed} />
+							))}
 
 							{/* THE placeholder, ACTION-gated (owner, optimistic round
 							    3, 2026-10-02): spinner + shimmered Thinking… from the

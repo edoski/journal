@@ -231,6 +231,33 @@ export function inReadingOrder(messages: readonly LhMessage[]): readonly LhMessa
 	return held.length > 0 ? [...out, ...held] : out;
 }
 
+/** The next view, each message equal in value to the last view's message
+ *  of its id kept as that same object (T3 Code's
+ *  `reuseUnchangedThreadShells`): while a reply streams only its own
+ *  message is new, so the transcript's memoized rows (transcript-row.tsx)
+ *  draw only it. */
+export function reuseUnchanged(prior: readonly LhViewMessage[], next: LhViewMessage[]): LhViewMessage[] {
+	if (prior.length === 0) return next;
+	const byId = new Map(prior.map((m) => [m.id, m]));
+	return next.map((m) => {
+		const before = byId.get(m.id);
+		return before !== undefined && sameValue(before, m) ? before : m;
+	});
+}
+
+/** Equal plain data: arrays and plain objects by their entries, anything
+ *  else only when it is the same value. */
+function sameValue(a: unknown, b: unknown): boolean {
+	if (Object.is(a, b)) return true;
+	if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+	if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+	const proto = Object.getPrototypeOf(a);
+	if ((proto !== Object.prototype && proto !== null) || Object.getPrototypeOf(b) !== proto) return false;
+	const ka = Object.keys(a);
+	const kb = Object.keys(b);
+	return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
 /** Project the native record (+ live turn working list) into the client's
  *  view messages, in reading order (`inReadingOrder`). Pure: the same
  *  input always projects to the same list. */

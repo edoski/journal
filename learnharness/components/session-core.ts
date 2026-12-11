@@ -28,6 +28,7 @@ import {
 	newPracticeRequestMessage,
 	newUserMessage,
 	projectView,
+	reuseUnchanged,
 	tonightAppends,
 	disputeAppends,
 	type ChatInput,
@@ -57,6 +58,18 @@ export interface SessionModelDeps {
 	waitMaxMs?: number;
 	/** The 409 retry's wait (the adapter wires the events channel). */
 	turnSettled?: TurnSettledWaiter;
+	/** Runs a callback on the next frame and returns its cancel (tests). */
+	frame?: (fn: () => void) => () => void;
+}
+
+/** The next animation frame, or a frame's length where there is none. */
+function nextFrame(fn: () => void): () => void {
+	if (typeof requestAnimationFrame === "function") {
+		const id = requestAnimationFrame(fn);
+		return () => cancelAnimationFrame(id);
+	}
+	const timer = setTimeout(fn, 16);
+	return () => clearTimeout(timer);
 }
 
 /** A local optimistic id (never a server stamp — absorption and the
@@ -257,6 +270,11 @@ export class SessionModel {
 	private onReattachSettled?: () => void;
 	/** The hook's re-render trigger (set by the adapter). */
 	onChange?: () => void;
+	/** The streamed chunks' notice, waiting for the next frame. */
+	private cancelFrame: (() => void) | null = null;
+	private readonly frame: (fn: () => void) => () => void;
+	/** The last view, whose unchanged messages the next one reuses. */
+	private view: LhViewMessage[] = [];
 
 	// THE STATE: the record (server canon) + the live tail (this client's
 	// optimistic appends and the streaming turn's messages). The tail dies
@@ -313,6 +331,7 @@ export class SessionModel {
 		this.turnSettled = opts.turnSettled;
 		this.onChange = opts.onChange;
 		this.onReattachSettled = opts.onReattachSettled;
+		this.frame = opts.frame ?? nextFrame;
 	}
 
 	/** The 409 retry's wait for the racing turn (the adapter wires the hub). */
@@ -341,7 +360,7 @@ export class SessionModel {
 				? { message: latest.errorMessage ?? "An error occurred." }
 				: null;
 		return {
-			messages: projectView(messages, live),
+			messages: (this.view = reuseUnchanged(this.view, projectView(messages, live))),
 			nativeMessages: messages,
 			hasConfirmedConversation: this.base.some(m => m.role === "user" || m.role === "assistant"),
 			status: this.statusValue,
@@ -358,14 +377,34 @@ export class SessionModel {
 	/** Mutate model state + notify (the hook re-renders). */
 	private mutate(fn: () => void): void {
 		fn();
+		this.changed();
+	}
+
+	/** The view hears of a change at once; a streamed chunk still waiting
+	 *  for its frame goes with it. */
+	private changed(): void {
+		this.cancelFrame?.();
+		this.cancelFrame = null;
 		this.onChange?.();
+	}
+
+	/** A streamed chunk: the model holds it at once, and the view hears of
+	 *  it on the next frame, once however many chunks arrive before it (T3
+	 *  Code's ThreadLiveEventCoalescer: the latest per message wins, and
+	 *  each message_update carries the whole message so far). */
+	private changedNextFrame(): void {
+		if (this.cancelFrame) return;
+		this.cancelFrame = this.frame(() => {
+			this.cancelFrame = null;
+			this.onChange?.();
+		});
 	}
 
 	private setStatus(status: SessionStatus): void {
 		if (status === "submitted") this.liveFailureId = null;
 		this.statusValue = status;
 		this.readyRef = status === "ready";
-		this.onChange?.();
+		this.changed();
 	}
 
 	private setError(message: string | null, dropped = false): void {
@@ -378,7 +417,7 @@ export class SessionModel {
 		this.errorValue = message === null ? null : { message, ...(repeat > 0 ? { repeat } : {}), ...(dropped ? { dropped: true as const } : {}) };
 		if (message !== null) this.retrying = null;
 		if (message !== null) this.automaticContinuationBlocked = true;
-		this.onChange?.();
+		this.changed();
 	}
 
 	/** The 409 identity-retry fetch (the Wave B contract): the event was
@@ -499,10 +538,10 @@ export class SessionModel {
 						this.tail = [...this.tail, withId];
 					});
 				} else {
-					this.mutate(() => {
-						const idx = this.tail.findIndex((m) => m.id === id);
-						this.tail = idx === -1 ? [...this.tail, withId] : this.tail.with(idx, withId);
-					});
+					const idx = this.tail.findIndex((m) => m.id === id);
+					this.tail = idx === -1 ? [...this.tail, withId] : this.tail.with(idx, withId);
+					if (agent.type === "message_update") this.changedNextFrame();
+					else this.changed();
 				}
 				if (agent.type === "message_end") {
 					this.streamingMessageId = null; // slot done — next start mints fresh
@@ -941,10 +980,10 @@ export class SessionModel {
 		if (!t && !photos?.length) return false;
 		const id = `steer_${localId()}`;
 		this.steerQueueValue = [...this.steerQueueValue, { id, text: t || PHOTO_STEER_LINE }];
-		this.onChange?.();
+		this.changed();
 		const dropSteer = () => {
 			this.steerQueueValue = this.steerQueueValue.filter((s) => s.id !== id);
-			this.onChange?.();
+			this.changed();
 		};
 		const sending = this.taking;
 		const post = () => this.fetch(`/api/chats/${this.chatId}/steer`, {
