@@ -1,7 +1,9 @@
 /**
  * The views of the engine record (Home, the topic sidebar, the calendar)
- * read it again when the record changes (`course-changed`) and when the
- * local day turns over, instead of on a delay after every turn.
+ * are read again when the local day turns over, instead of on a delay
+ * after every turn. When the record changes (`course-changed`) the server
+ * reads it again and pushes it (speed round, 11 Dec 2026), so the window
+ * asks for nothing.
  */
 import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
@@ -75,16 +77,15 @@ afterEach(async () => {
 });
 
 describe("the engine record's views", () => {
-	it("read again soon after the record changes, with no turn", async () => {
+	it("ask for nothing when the record changes: the server pushes the new read", async () => {
 		stubFetch();
 		const { source, push } = channel();
 		await mount(source);
 		const before = reads();
+		assert.deepEqual(before, { calendar: 1, study: 1 }, "Home and the topic sidebar share one read");
 		await act(async () => push("course-changed", { workspace: "/courses/linalg" }));
 		await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
-		const after = reads();
-		assert.equal(after.calendar, before.calendar + 1, "the calendar");
-		assert.equal(after.study, before.study + 2, "Home and the topic sidebar");
+		assert.deepEqual(reads(), before);
 	});
 
 	it("read again when the local day turns over", async () => {
@@ -99,7 +100,7 @@ describe("the engine record's views", () => {
 		await act(async () => mock.timers.tick(300));
 		const after = reads();
 		assert.equal(after.calendar, before.calendar + 1);
-		assert.ok(after.study >= before.study + 2);
+		assert.equal(after.study, before.study + 1, "Home and the topic sidebar share one read");
 	});
 
 	it("the next midnight is local", () => {

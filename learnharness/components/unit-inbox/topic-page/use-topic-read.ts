@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import type { SessionPlan, TopicReadResponse, TopicRecord } from "@/src/core";
+import { useMemo } from "react";
+import type { SessionPlan, TopicRecord } from "@/src/core";
 import { useServerEvent } from "@/components/server-events";
+import { dataStore } from "@/components/store/store";
+import { topicRead, useData } from "@/components/store/use-data";
 
 /** What the page keeps of GET /api/topic: the engine's record of the
  *  topic (null when the engine could not be read) and its sessions' plans. */
@@ -20,10 +22,12 @@ const SESSIONS = 20;
 /**
  * The topic read (spec: topic-page.md): the engine's attempts and task
  * days for one topic and the plans of its newest sessions, and for a
- * lesson he began (`begun`) the day the plan first reviews it. Read again
- * when a turn settles, the list, a record or the course record changes, and when the tasks
- * or sessions asked for change. A failed read is `read: null` the first
- * time and keeps the last good one after.
+ * lesson he began (`begun`) the day the plan first reviews it. From the
+ * window's store: the page paints the read it last saw at once and asks
+ * again as it opens, and again when a turn settles, the list, a record or
+ * the course record changes; the server answers with its kept read at once
+ * and pushes the fresh one when it lands (server/projections.ts). A failed
+ * read is `read: null` the first time and keeps the last good one after.
  */
 export function useTopicRead(
 	workspace: string,
@@ -32,12 +36,6 @@ export function useTopicRead(
 	sessionIds: readonly string[],
 	begun = false,
 ): { status: "loading" } | { status: "ready"; read: TopicRead | null } {
-	const [state, setState] = useState<{ status: "loading" } | { status: "ready"; read: TopicRead | null }>({ status: "loading" });
-	const [attempt, setAttempt] = useState(0);
-	useServerEvent("turn-settled", () => setAttempt((n) => n + 1));
-	useServerEvent("chats-changed", () => setAttempt((n) => n + 1));
-	useServerEvent("record-changed", () => setAttempt((n) => n + 1));
-	useServerEvent("course-changed", (p) => p.workspace === workspace && setAttempt((n) => n + 1));
 	const query = new URLSearchParams([
 		["workspace", workspace],
 		["topic", handle],
@@ -45,19 +43,16 @@ export function useTopicRead(
 		...sessionIds.slice(0, SESSIONS).map((id) => ["session", id]),
 		...(begun ? [["begun", "1"]] : []),
 	]).toString();
-	useEffect(() => {
-		let live = true;
-		const failed = () => live && setState((prev) => (prev.status === "ready" && prev.read ? prev : { status: "ready", read: null }));
-		void fetch(`/api/topic?${query}`, { cache: "no-store" })
-			.then((r) => r.json() as Promise<TopicReadResponse>)
-			.then((body) => {
-				if (!body.ok) return failed();
-				if (live) setState({ status: "ready", read: { record: body.record, plans: body.plans, ...(body.firstReview !== undefined ? { firstReview: body.firstReview } : {}) } });
-			})
-			.catch(failed);
-		return () => {
-			live = false;
-		};
-	}, [query, attempt]);
-	return state;
+	const resource = useMemo(() => topicRead(new URLSearchParams(query)), [query]);
+	const { value, status } = useData(resource);
+	const again = () => void dataStore().load(resource);
+	useServerEvent("turn-settled", again);
+	useServerEvent("chats-changed", again);
+	useServerEvent("record-changed", again);
+	useServerEvent("course-changed", (p) => p.workspace === workspace && again());
+	return useMemo(() => {
+		if (value === undefined) return status === "failed" ? { status: "ready", read: null } : { status: "loading" };
+		if (!value.ok) return { status: "ready", read: null };
+		return { status: "ready", read: { record: value.record, plans: value.plans, ...(value.firstReview !== undefined ? { firstReview: value.firstReview } : {}) } };
+	}, [value, status]);
 }

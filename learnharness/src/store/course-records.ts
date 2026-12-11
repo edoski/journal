@@ -496,12 +496,31 @@ export const JOURNAL_WEEK_DAYS = 7;
  *  the study day, each by its stamp. The vault is the engine's: `VAULT_DIR`,
  *  else his Obsidian vault in iCloud (`sync/config.py`). */
 function journalState(env: NodeJS.ProcessEnv, days: number): string {
-	const home = env.HOME ?? "";
-	const vault = (env.VAULT_DIR ?? path.join(home, "Library", "Mobile Documents", "iCloud~md~obsidian", "Documents", "the-vault")).replace(/^~(?=$|\/)/, home);
-	const journal = path.join(vault, "journal");
+	const journal = journalOf(env);
 	const today = Date.parse(`${studyDay(env)}T00:00:00Z`);
 	const notes = Array.from({ length: Math.max(days, JOURNAL_WEEK_DAYS) }, (_, back) => new Date(today - back * 86_400_000).toISOString().slice(0, 10));
 	return [stamp(path.join(journal, "PROTOCOL.md")), ...notes.map((day) => stamp(path.join(journal, `${day}.md`)))].join(" ");
+}
+
+/** His Journal's folder in the engine's vault: `VAULT_DIR`, else his
+ *  Obsidian vault in iCloud (`sync/config.py`). */
+function journalOf(env: NodeJS.ProcessEnv): string {
+	const home = env.HOME ?? "";
+	const vault = (env.VAULT_DIR ?? path.join(home, "Library", "Mobile Documents", "iCloud~md~obsidian", "Documents", "the-vault")).replace(/^~(?=$|\/)/, home);
+	return path.join(vault, "journal");
+}
+
+/** The folders whose files every engine read reads besides the courses'
+ *  own records (`readState`, `journalState`), each with which of its files
+ *  count: the engine's support folder (its registry and his preferences,
+ *  not the plan it keeps as each day ends, which a read itself writes)
+ *  and his Journal's notes. Watching them tells the server a read went
+ *  stale with no write through the app. */
+export function engineInputFolders(env: NodeJS.ProcessEnv = process.env): Array<{ folder: string; counts: (file: string) => boolean }> {
+	return [
+		{ folder: supportOf(env), counts: (file) => file === "workspaces.json" || file === "preferences.json" },
+		{ folder: journalOf(env), counts: (file) => file.endsWith(".md") },
+	];
 }
 
 /** The engine's kept reads, one set per engine (its interpreter and
@@ -567,6 +586,7 @@ export function createCourseRecords(engine: EngineCommand): CourseRecords {
 		return result;
 	};
 	return {
+		stateKey: () => `${kept.writes}\n${readState(engine.env ?? process.env).key}\n${journal(1)}`,
 		forgotten: courseRecordForgotten,
 		// A deleted course stays registered with its record gone: it has no map.
 		registered: () => registered(path.join(supportOf(engine.env ?? process.env), "workspaces.json")).filter((w) => fs.existsSync(path.join(w, ".study", "course.json"))),

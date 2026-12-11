@@ -205,4 +205,10 @@ export interface CourseRecords {
 	 *  `init` there, then one save of the title and the exam day. `workspace`
 	 *  is the directory as the engine registered it. */
 	create(directory: string, course: NewCourseRecord): Promise<{ ok: true; workspace: string } | Extract<CourseResult, { ok: false }>>;
+	/** Everything a read of the records reads besides its arguments, as one
+	 *  key that moves whenever a read could answer otherwise: every write,
+	 *  the study day, the registry, his preferences, each course's record
+	 *  and what a plan reads of his Journal. The server's projections keep a
+	 *  read while it holds. Absent where nothing keeps records on disk. */
+	stateKey?(): string;
 }

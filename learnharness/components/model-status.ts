@@ -6,7 +6,8 @@ import { onSettingsSaved } from "@/components/settings-signal";
 
 // Shared stale-while-revalidate status of GET /api/models: the Claude
 // account every agent runs on, whether it is signed in, and the model's
-// context window. A sign-in change or an account switch re-reads it.
+// context window, asked once per window. A sign-in change or an account
+// switch re-reads it.
 // `reads` counts the readings that landed, so a reader can tell a reading
 // taken after its own moment (a refusal, the dialog opening) from an
 // older one (round 10, 4 minor 1: a stale "connected" kept Sign in dead).
@@ -37,6 +38,15 @@ function fetchStatus(revalidate = false, force = false): void {
 		.finally(() => { if (generation === statusGeneration) statusInflight = undefined; });
 }
 
+/** A new window's status: nothing read yet (tests). */
+export function forgetModelStatus(): void {
+	statusGeneration++;
+	statusInflight = undefined;
+	statusCache = undefined;
+	statusError = false;
+	statusReads = 0;
+}
+
 /** Reads the status again; `force` re-checks the sign-in on the server. */
 export function refreshModelStatus(force = false): void {
 	fetchStatus(true, force);
@@ -52,8 +62,11 @@ export function useModelStatus(): { status: ModelStatus | undefined; failed: boo
 			stopStatusSignals = onSettingsSaved((section) => {
 				if (section === "keys" || section === "claude") fetchStatus(true);
 			});
-			fetchStatus(true);
-		} else fetchStatus();
+		}
+		// Asked once per window (speed round, 11 Dec 2026: it was asked on
+		// every page he opened); a sign-in change here, and every reader's
+		// own refresh (a refusal, the setup dialog opening), ask again.
+		if (statusReads === 0) fetchStatus();
 		read();
 		return () => { statusReaders.delete(read); if (!statusReaders.size) { stopStatusSignals?.(); stopStatusSignals = undefined; } };
 	}, []);

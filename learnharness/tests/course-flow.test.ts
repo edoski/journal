@@ -85,7 +85,13 @@ function send(method: "PATCH" | "DELETE", body: unknown): Request {
 	return new Request("http://test/api/courses", { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
 
+/** The course list once the server's read after the last write has
+ *  landed: a list read right after a write is the one before it, while the
+ *  new one is read in the background (speed round, item 4). */
 async function listed(): Promise<Array<{ workspace: string; title: string }>> {
+	const { projectionsSettled } = await import("../src/server/projections.ts");
+	await coursesRoute();
+	await projectionsSettled();
 	return ((await (await coursesRoute()).json()) as { courses: Array<{ workspace: string; title: string }> }).courses;
 }
 

@@ -19,6 +19,9 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { FACTORY_SETTINGS, type AppearanceSettings } from "@/src/core";
+import { dataStore } from "@/components/store/store";
+import { SETTINGS_READ, useData } from "@/components/store/use-data";
+import { onSettingsSaved } from "@/components/settings-signal";
 
 /** The resolved, fully-concrete appearance view (delta + factory merged). */
 export function resolveAppearance(delta: AppearanceSettings | undefined) {
@@ -77,8 +80,20 @@ export function useAppearance() {
 	return useContext(AppearanceContext);
 }
 
+/** The record's appearance slice (sanitized server-side, unknown-shaped
+ *  here); resolution against the factory happens in resolveAppearance. */
+function readAppearance(appearance: unknown): AppearanceSettings | undefined {
+	return appearance && typeof appearance === "object" ? (appearance as AppearanceSettings) : undefined;
+}
+
 export function AppearanceProvider({ children }: { children: React.ReactNode }) {
-	const [delta, setDelta] = useState<AppearanceSettings | undefined>(undefined);
+	const { value: record } = useData(SETTINGS_READ);
+	// A change the settings page hands over shows before the record is read again.
+	const [handed, setHanded] = useState<{ delta: AppearanceSettings | undefined } | null>(null);
+	const delta = handed ? handed.delta : readAppearance(record?.settings?.appearance);
+	// The window's settings record is read once, and again after every save
+	// here (the provider is mounted for the window's life).
+	useEffect(() => onSettingsSaved(() => void dataStore().load(SETTINGS_READ)), []);
 	const appliedRef = useRef<string>("");
 
 	// The vars apply on every change — stringified as the change signal.
@@ -105,30 +120,8 @@ export function AppearanceProvider({ children }: { children: React.ReactNode }) 
 		}
 	}, [key, vars]);
 
-	// One fetch per app load: the record (sanitized server-side) carries the
-	// delta; resolution happens here against the compiled factory.
-	useEffect(() => {
-		let alive = true;
-		fetch("/api/settings")
-			.then((r) => r.json())
-			.then((body: { settings?: Record<string, unknown> }) => {
-				if (!alive) return;
-				// The record arrives sanitized server-side; the appearance
-				// slice is unknown-shaped here, so it goes through the same
-				// resolve (absent/invalid fields = factory anyway).
-				const appearance = body.settings?.appearance;
-				setDelta(
-					appearance && typeof appearance === "object" ? (appearance as AppearanceSettings) : undefined,
-				);
-			})
-			.catch(() => {/* settings stay factory — not worth a crash */});
-		return () => {
-			alive = false;
-		};
-	}, []);
-
 	const onAppearanceChange = useCallback((next: AppearanceSettings | undefined) => {
-		setDelta(next);
+		setHanded({ delta: next });
 	}, []);
 
 	const value = useMemo(

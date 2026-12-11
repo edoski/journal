@@ -27,7 +27,8 @@ after(() => {
 	forgetStudyHome();
 });
 
-const source: NotifySource = { close() {}, onOpen() {}, onEvent() {} };
+const handlers = new Map<string, (data: string) => void>();
+const source: NotifySource = { close() {}, onOpen() {}, onEvent: (name, cb) => void handlers.set(name, cb) };
 let latest: StudyHomeState = { status: "loading" };
 function Home() {
 	latest = useStudyHome().state;
@@ -61,6 +62,9 @@ describe("Home's sessions land without waiting on the courses' read", () => {
 		forgetStudyHome();
 		serve([], true);
 		const first = await visit();
+		// The lesson begins while he is in it: the server pushes its row (speed round, 11 Dec 2026), and the
+		// engine is still reading the courses again.
+		await act(async () => handlers.get("data")?.(JSON.stringify({ key: "chats/live", value: LIVE, seq: 1 })));
 		await act(async () => first.unmount());
 		serve([LIVE], false);
 		const second = await visit();

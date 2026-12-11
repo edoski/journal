@@ -32,6 +32,8 @@ class MemoryStorage {
 Object.defineProperty(globalThis, "sessionStorage", { value: new MemoryStorage(), configurable: true });
 
 const { ServerEventsProvider } = await import("../components/server-events.tsx");
+const { forgetDataStore } = await import("../components/store/store.ts");
+const { forgetModelStatus } = await import("../components/model-status.ts");
 const { useLessonStart } = await import("../components/start/use-lesson-start.ts");
 const { StartFailure, StartScope } = await import("../components/start/start-scope.tsx");
 const { TopicCard } = await import("../components/unit-inbox/unit-row.tsx");
@@ -69,6 +71,9 @@ afterEach(async () => {
 	dom.document.body.innerHTML = "";
 	root = undefined;
 	globalThis.fetch = originalFetch;
+	// Each test is a new window: nothing read, the account's status included.
+	forgetDataStore();
+	forgetModelStatus();
 });
 
 const settle = () => act(async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); });

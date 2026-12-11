@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDownIcon, GraduationCapIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { Hint } from "@/components/ui/hint";
 import {
@@ -15,8 +15,9 @@ import {
 import { cn } from "@/lib/utils";
 import { takeHeld } from "@/components/held-asks";
 import { DeleteCourseDialog, RenameCourseDialog } from "@/components/course-manage-dialogs";
-import { useServerEvent } from "@/components/server-events";
-import { courseLabel, kbdEventForAction, type CourseListing, type CourseSummary } from "@/src/core";
+import { dataStore } from "@/components/store/store";
+import { COURSES_READ, useData } from "@/components/store/use-data";
+import { KEYS, courseLabel, kbdEventForAction, type CourseListing, type CourseSummary } from "@/src/core";
 
 /** Where the last picked course is remembered (per device). */
 const COURSE_CHOICE_KEY = "lh:course";
@@ -58,58 +59,34 @@ export function unavailableMessage(reason: string): string {
 	return `Courses are unavailable: ${reason}`;
 }
 
-let asking: Promise<CourseListing> | null = null;
-
-/** The engine's course list. Callers that ask while a request is in flight
- *  share it (Today's composer and the sidebar mount together, each asking
- *  `plan --all`); the next ask after it settles reads fresh. */
-export function fetchCourses(): Promise<CourseListing> {
-	if (!asking) {
-		const request = fetch("/api/courses").then((r) => r.json() as Promise<CourseListing>);
-		asking = request;
-		void request.catch(() => {}).finally(() => {
-			asking = null;
-		});
-	}
-	return asking;
+/** A change made here to the window's course list, shown at once until
+ *  the server pushes its own. */
+function patchCourses(change: (courses: CourseSummary[]) => CourseSummary[]): void {
+	dataStore().patch(KEYS.courses, (held) => {
+		const listing = held as CourseListing;
+		return listing.available ? { ...listing, courses: change(listing.courses) } : listing;
+	});
 }
 
 /** The engine's courses and the picked one. `remember` restores and stores
  *  the last pick; the link banner turns it off, because an old session's
- *  course is not the one last studied. */
+ *  course is not the one last studied. The list is the window's one read
+ *  of it (components/store), kept fresh by the server's pushes. */
 export function useCourseChoice({ remember = true }: { remember?: boolean } = {}): CourseChoice {
-	const [state, setState] = useState<CourseState>({ status: "loading" });
-	const [workspace, setWorkspace] = useState("");
+	const { status, value: listing } = useData(COURSES_READ);
+	/** What he picked here; null until he picks, so the remembered one shows. */
+	const [picked, setPicked] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [asked, setAsked] = useState(0);
-	const [revision, setRevision] = useState(0);
-	useEffect(() => {
-		let live = true;
-		void fetchCourses()
-			.then((listing) => {
-				if (!live) return;
-				if (!listing.available) {
-					setState({ status: "unavailable", reason: listing.reason });
-					return;
-				}
-				setState({ status: "ready", courses: listing.courses, roots: listing.roots });
-				const remembered = remember ? localStorage.getItem(COURSE_CHOICE_KEY) ?? "" : "";
-				setWorkspace((picked) => {
-					if (picked) return listing.courses.some((c) => c.workspace === picked) ? picked : "";
-					return listing.courses.some((c) => c.workspace === remembered) ? remembered : "";
-				});
-			})
-			.catch(() => {
-				if (live) setState({ status: "unavailable", reason: "the course list could not be loaded" });
-			});
-		return () => {
-			live = false;
-		};
-	}, [remember, revision]);
-	// Another window created, renamed or deleted a course.
-	useServerEvent("courses-changed", () => setRevision((n) => n + 1));
+	const state = useMemo<CourseState>(() => {
+		if (!listing) return status === "failed" ? { status: "unavailable", reason: "the course list could not be loaded" } : { status: "loading" };
+		if (!listing.available) return { status: "unavailable", reason: listing.reason };
+		return { status: "ready", courses: listing.courses, roots: listing.roots };
+	}, [listing, status]);
+	const wanted = state.status !== "ready" ? "" : (picked ?? (remember ? (localStorage.getItem(COURSE_CHOICE_KEY) ?? "") : ""));
+	const workspace = state.status === "ready" && state.courses.some((c) => c.workspace === wanted) ? wanted : "";
 	const choose = (next: string) => {
-		setWorkspace(next);
+		setPicked(next);
 		setNotice(null);
 		// No course (New course or self-study) is a choice for this box only.
 		if (remember) {
@@ -118,18 +95,13 @@ export function useCourseChoice({ remember = true }: { remember?: boolean } = {}
 		}
 	};
 	const add = (course: CourseSummary) => {
-		setState((s) => (s.status === "ready" ? { ...s, courses: [...s.courses, course] } : s));
+		patchCourses((courses) => (courses.some((c) => c.workspace === course.workspace) ? courses : [...courses, course]));
 		choose(course.workspace);
 	};
-	const renamed = (target: string, title: string) => {
-		setState((s) => (s.status === "ready" ? { ...s, courses: s.courses.map((c) => (c.workspace === target ? { ...c, title } : c)) } : s));
-	};
+	const renamed = (target: string, title: string) => patchCourses((courses) => courses.map((c) => (c.workspace === target ? { ...c, title } : c)));
 	const removed = (target: string) => {
-		setState((s) => (s.status === "ready" ? { ...s, courses: s.courses.filter((c) => c.workspace !== target) } : s));
-		if (workspace === target) {
-			setWorkspace("");
-			if (remember) localStorage.removeItem(COURSE_CHOICE_KEY);
-		}
+		patchCourses((courses) => courses.filter((c) => c.workspace !== target));
+		if (workspace === target) choose("");
 	};
 	const requireCourse = () => {
 		if (state.status === "ready" && workspace) return workspace;
