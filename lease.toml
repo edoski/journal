@@ -1,0 +1,32 @@
+# How lease (~/dev/lease) runs Chiron (learnharness/) on an agent machine, the Mac or the OVH box: each on ports lease
+# gives, in folders the lease owns, deleted when the thread that got it settles. So no one picks a port or seeds a world
+# by hand (learnharness/AGENTS.md, "Running Chiron"). Edo's own app, data and vault are never read: every path the app
+# and its learning engine touch is in the lease's `world` folder. Each recipe plays the Logbook's demo world
+# (~/.config/logbook/adapters/journal/seed, or LH_DEMO_SEED) into that folder and shares T3 Code's Claude accounts into
+# it (scripts/demo-world.mjs), so a tutor turn runs on his plan.
+lease = 1
+
+# The demo world on `next dev`, live on this checkout's code, as `npm run dev` runs it: lease get app [day=YYYY-MM-DD].
+# Prints WEB. `day` pins the app's and the engine's today (LEARNING_TODAY); the world is seeded up to 8 Nov 2026. A
+# lease is one world on one day, and one runs per checkout: Next refuses a second dev server in one folder. For another
+# day, `lease rm` it and get it again with that day.
+[recipe.app]
+summary = "Chiron on next dev against a demo world of its own: lease get app [day=YYYY-MM-DD]"
+params = { day = "2026-11-08" }
+dirs = ["world"]
+ports = ["web"]
+env = { HOME = "${dir.world}/home", VAULT_DIR = "${dir.world}/vault", LH_DATA_DIR = "${dir.world}/data", LH_AUTH_FILE = "${dir.world}/data/auth.json", LH_IGNORE_ENV_KEYS = "1", LH_LEARNING_ENGINE = "${checkout}", LEARNING_TODAY = "${param.day}", NEXT_TELEMETRY_DISABLED = "1", PYTHONDONTWRITEBYTECODE = "1" }
+export = { WEB = "http://127.0.0.1:${port.web}" }
+
+[[recipe.app.step]]
+job = "world"
+cwd = "learnharness"
+run = ["node", "scripts/demo-world.mjs", "${dir.world}"]
+env = { HOME = "${home}" }   # the caller's: the seed and T3's accounts are there
+ready_within = 1800          # a seed whose baked world is stale plays every session again
+
+[[recipe.app.step]]
+proc = "web"
+cwd = "learnharness"
+run = ["node", "node_modules/next/dist/bin/next", "dev", "--port", "${port.web}", "--hostname", "127.0.0.1"]
+ready = "http:web/api/courses"
