@@ -35,9 +35,10 @@ export interface Shell {
 	close(): Promise<void>;
 }
 
-/** `entry`, the page to bundle (the app's frame by default), and `ready`,
- *  the selector its first frame shows. */
-export async function startShell({ entry = "tests/helpers/app-shell-page.tsx", ready = '[data-testid="sidebar"]', sheets = [] }: { entry?: string; ready?: string; sheets?: string[] } = {}): Promise<Shell> {
+/** Serves `entry`, a page bundled with the app's stylesheet (the app's frame
+ *  by default), at `origin`. The Mac app's checks load it in the app's own
+ *  Electron shell (scripts/desktop-driver/client.mjs); `startShell` in Chrome. */
+export async function servePage({ entry = "tests/helpers/app-shell-page.tsx", sheets = [] }: { entry?: string; sheets?: string[] } = {}): Promise<{ origin: string; close(): Promise<void> }> {
 	const bundle = await build({
 		entryPoints: [`${root}${entry}`],
 		bundle: true,
@@ -75,6 +76,13 @@ export async function startShell({ entry = "tests/helpers/app-shell-page.tsx", r
 	});
 	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
 	const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+	return { origin, close: () => new Promise<void>((done) => server.close(() => done())) };
+}
+
+/** `entry`, the page to bundle (the app's frame by default), and `ready`,
+ *  the selector its first frame shows. */
+export async function startShell({ entry = "tests/helpers/app-shell-page.tsx", ready = '[data-testid="sidebar"]', sheets = [] }: { entry?: string; ready?: string; sheets?: string[] } = {}): Promise<Shell> {
+	const { origin, close } = await servePage({ entry, sheets });
 	const executablePath = resolveChromeExecutablePath();
 	if (!executablePath) throw new Error("No Chrome: install Google Chrome or set CHROME_PATH");
 	const browser: Browser = await puppeteer.launch({ executablePath, headless: true, args: ["--force-device-scale-factor=1"] });
@@ -101,7 +109,7 @@ export async function startShell({ entry = "tests/helpers/app-shell-page.tsx", r
 		},
 		async close() {
 			await browser.close();
-			await new Promise((done) => server.close(done));
+			await close();
 		},
 	};
 }
