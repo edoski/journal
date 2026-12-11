@@ -1272,7 +1272,7 @@ def test_the_report_computes_the_rubrics_structural_checks(
     }
     assert checks["long_skips"] == [{"topic": "riemann", "needs": "limit", "arcs": 2}]
     assert checks["split_contrasts"] == [["chain-rule", "substitution"]]
-    assert checks["sizes"] == {"arcs": 3, "live": 3, "one_topic": []}
+    assert checks["sizes"] == {"arcs": 3, "live": 3, "one_topic": [], "over": []}
     assert checks["scope"] == [
         {
             "arc": "derivatives",

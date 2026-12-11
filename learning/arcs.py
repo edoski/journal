@@ -356,6 +356,7 @@ def report(record: dict[str, Any], held_arcs: Collection[str]) -> dict[str, Any]
             "one_topic": [
                 arc for arc in arcs if len(arc_rules.members(record, arc)) == 1
             ],
+            "over": arc_rules.over(record),
         },
         "scope": scope,
     }
@@ -454,10 +455,31 @@ def _place(before: dict[str, Any], record: dict[str, Any]) -> dict[str, str]:
         )
         if not low <= index <= high:
             index = low if builds else min(max(target, low), high)
-        arc = arcs[index]
+        arc = arcs[_room(record, arcs, index, low, high, key)]
         topics[key] = {**topics[key], "arc": arc}
         placed[key] = arc
     return placed
+
+
+def _room(
+    record: dict[str, Any], arcs: list[str], index: int, low: int, high: int, key: str
+) -> int:
+    """P2: a full arc takes no new topic. It goes to the next arc in its range
+    with room, else the nearest earlier one, so its prerequisites still come
+    first; with none, the save is refused, naming the fix."""
+    tried: list[int] = [*range(index, high + 1), *range(index - 1, low - 1, -1)]
+    for at in tried:
+        if not arc_rules.full(record, arcs[at]):
+            return at
+    span = arc_rules.title(record, arcs[low])
+    if high > low:
+        span += f'" to "{arc_rules.title(record, arcs[high])}'
+    raise ValueError(
+        f'topics.{key}: every arc it may join ("{span}") holds the '
+        f"{arc_rules.MAX_ARC_TOPICS} topics an arc holds; split the full arc along "
+        "its ideas into arcs that each answer their own question, or add an arc "
+        'for its unit of the material, and save it with "arc"'
+    )
 
 
 # The doctrine's bar for a new arc (arcs.md, "Placing a new topic"): new
@@ -622,6 +644,7 @@ def settle(
     _guard(before, record, found, change)
     arc_rules.names(before, record)
     arc_rules.check_placed(before, record)
+    arc_rules.check_size(before, record)
     day = today.isoformat()
     log = [*record.get("arc_log", ()), *arc_rules.removals(outcome.pruned, day)]
     if change is not None:
