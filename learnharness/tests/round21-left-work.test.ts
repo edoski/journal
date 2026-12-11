@@ -110,6 +110,15 @@ describe("17 Nov: the calendar's today lists Home's Continue rows (round 21, m6;
 		assert.equal(lookWords(sunday, TODAY), "Practice");
 	});
 
+	it("a review he left at his turn yesterday is today's review of its topics, listed once", () => {
+		const due = { ...la(TODAY), due: ["rank" as TopicHandle] };
+		const review = chat({ id: "chat_review", title: "Review Rank and the column space", review: true, pendingQuestion: true, topics: ["rank"], ownTopics: ["rank"], updatedAt: "2026-11-16T11:00:00.000Z" });
+		const home = needsYouNow([due], [review], TODAY);
+		assert.deepEqual([...home.lines, ...home.also].map((l) => l.title), ["Review Rank and the column space"]);
+		const today = calendarEntries({ courses: [due], chats: [review], scope: null }).filter((e) => e.day === TODAY);
+		assert.deepEqual(today.map((e) => `${e.kind}:${e.title}`), ["review:Rank and the column space"]);
+	});
+
 	it("a session Home holds no line for today is not listed today", () => {
 		const done = { ...eigen, ended: "closed" as const };
 		const today = calendarEntries({ courses, chats: [done], scope: null }).filter((e) => e.day === TODAY);

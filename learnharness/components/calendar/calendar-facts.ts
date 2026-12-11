@@ -481,11 +481,12 @@ export function calendarEntries({
 	// Today's left work is Home's: each session Home's Today lists that no entry of today holds yet, a lesson or
 	// practice left on an earlier day, in Home's title and status ("Continue Eigenvalues and eigenvectors lesson ·
 	// Left off 8 Nov"), and its own day's entry says what he did (round 21, m6: 17 Nov listed neither Home's Eigen
-	// lesson nor its Rank practice).
+	// lesson nor its Rank practice). A review whose topics today's review holds is that review's entry, which opens it.
 	const home = today ? needsYouNow(shown, chats, today) : { lines: [], also: [] };
 	for (const line of [...home.lines, ...home.also]) {
 		const { row } = line;
 		if (row.kind !== "session" || !row.course || sessionDay(row.chat, today) === today || heldToday.has(row.chat.id)) continue;
+		if (isReviewSession(row.chat) && inReview(sessionTopics(row.chat, courses), reviewedToday.get(row.course.map.workspace))) continue;
 		carried.add(row.chat.id);
 		entries.push({ kind: "task", id: `left:${row.chat.id}@${today}`, day: today, title: line.title, course: { workspace: row.course.map.workspace, title: row.course.map.title }, task: null, topic: line.lead, move: { kind: "open", chat: row.chat }, status: line.slot });
 	}
