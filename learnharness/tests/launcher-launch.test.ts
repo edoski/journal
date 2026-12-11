@@ -21,7 +21,8 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 
 const require = createRequire(import.meta.url);
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-launch-"));
+// Its real path: Node caches a module by it (macOS's /var is /private/var), and each launch clears the shell's entry.
+const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lh-launch-")));
 const savedEnv = { ...process.env };
 
 const identity = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
