@@ -35,6 +35,7 @@ import type { CalendarListing } from "../core/contracts/calendar.ts";
 import type { CourseListing } from "../core/contracts/course.ts";
 import type { CourseStandingResponse } from "../core/contracts/course-standing.ts";
 import type { StudyListing } from "../core/contracts/study.ts";
+import type { CourseMap } from "../core/contracts/course-map.ts";
 import type { TopicReadResponse } from "../core/contracts/topic.ts";
 import type { JobRecord } from "../core/contracts.ts";
 import { engineInputFolders } from "../store/course-records.ts";
@@ -140,6 +141,15 @@ export async function project<T>(projection: Projection<T>): Promise<T> {
 		return kept.value as T;
 	}
 	return readAgain(projection);
+}
+
+/** A course's map as the kept study read holds it (told the lesson in
+ *  progress, as Home reads it), or null when none is kept: a lesson opened
+ *  right after a save is placed on it instead of waiting on the engine. */
+export function keptCourseMap(workspace: string): CourseMap | null {
+	const study = state().kept.get(STUDY.family)?.value as StudyListing | undefined;
+	if (!study?.available) return null;
+	return study.courses.find((c) => c.map.workspace === workspace)?.map ?? null;
 }
 
 /** Resolves once no kept read is being read again: what a write left is
