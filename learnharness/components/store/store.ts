@@ -11,7 +11,9 @@
  * - a value carries the number of the frame or request it came with, and
  *   an older one never replaces a newer;
  * - when the window's channel could not resume (the server restarted),
- *   every read in use is asked for again, once.
+ *   every read in use is asked for again, once, and every other one when
+ *   a page next opens it; what the window holds then yields to whatever
+ *   the server sends, since a new server's numbers begin again.
  *
  * The keys and how a read splits into them are core/projections.ts's, the
  * server's own. Plain functions over an injected fetch: the React glue is
@@ -63,6 +65,8 @@ export function createDataStore(fetcher: (url: string, init?: RequestInit) => Pr
 	let live = false;
 	let drops = 0;
 	const askedAt = new Map<string, number>();
+	/** Reads held from before the channel was lost, asked again when a page next opens them. */
+	const owed = new Set<string>();
 	/** Every family read or followed: each keeps a version its reads are memoized on. */
 	const families = new Set<string>();
 
@@ -94,6 +98,7 @@ export function createDataStore(fetcher: (url: string, init?: RequestInit) => Pr
 		const running = inflight.get(resource.url);
 		if (running) return running;
 		asked.add(resource.url);
+		owed.delete(resource.url);
 		askedAt.set(resource.url, drops);
 		const { family } = resource.projected;
 		const loading = fetcher(resource.url, { cache: "no-store" })
@@ -149,7 +154,7 @@ export function createDataStore(fetcher: (url: string, init?: RequestInit) => Pr
 		 *  a read asked each open asks again. */
 		ensure<T>(resource: Resource<T>): Promise<boolean> {
 			const stale = !live && (askedAt.get(resource.url) ?? -1) < drops;
-			if (resource.askEachOpen || stale || (!asked.has(resource.url) && read(resource) === undefined)) return load(resource);
+			if (resource.askEachOpen || stale || owed.has(resource.url) || (!asked.has(resource.url) && read(resource) === undefined)) return load(resource);
 			return inflight.get(resource.url) ?? Promise.resolve(read(resource) !== undefined);
 		},
 		/** The window's channel opened (`true`) or dropped. */
@@ -197,7 +202,10 @@ export function createDataStore(fetcher: (url: string, init?: RequestInit) => Pr
 		/** The window could not resume its channel: every read a page shows
 		 *  is asked for again, and every other one when a page next opens it. */
 		lost(): void {
-			for (const url of [...asked]) if (!used.has(url)) asked.delete(url);
+			// A restarted server numbers its frames from the start again, so
+			// nothing held may outrank what it sends from now on.
+			for (const held of entries.values()) held.seq = -1;
+			for (const url of [...asked]) if (!used.has(url)) owed.add(url);
 			for (const { resource } of used.values()) void load(resource);
 		},
 		/** Asks again for every read a page shows (the study day turned over). */

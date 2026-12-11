@@ -122,3 +122,28 @@ test("a first open the server could not resume resyncs", () => {
 	hub.fireOpen({ boot: "c", seq: 0, resumed: false });
 	assert.equal(resyncs, 1);
 });
+
+test("after the server restarts, its reads and frames land though its numbers began again", async () => {
+	let n = 1;
+	let seq = 300;
+	const { asked, fetcher } = server(() => ({ n }), () => seq);
+	const store = createDataStore(fetcher);
+	const TOPIC: Resource<{ n: number }> = { url: "/api/topic?x", projected: single("topic") };
+	store.use(COURSES);
+	await store.load(COURSES);
+	await store.load(TOPIC);
+	store.apply("courses", { n: 2 }, 301);
+	// The server restarts: its numbers begin again, and the values changed meanwhile.
+	n = 3;
+	seq = 4;
+	store.lost();
+	await new Promise((done) => setTimeout(done, 0));
+	await store.ensure(COURSES);
+	assert.deepEqual(store.read(COURSES), { n: 3 }, "the read asked again lands");
+	store.apply("courses", { n: 4 }, 5);
+	assert.deepEqual(store.read(COURSES), { n: 4 }, "and so do the new server's frames");
+	const before = asked.length;
+	await store.ensure(TOPIC);
+	assert.equal(asked.length, before + 1, "a read no page showed is asked again when a page next opens it");
+	assert.deepEqual(store.read(TOPIC), { n: 3 });
+});
