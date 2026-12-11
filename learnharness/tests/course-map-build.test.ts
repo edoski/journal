@@ -39,6 +39,7 @@ import {
 	type MapSubmit,
 	type OpenLessons,
 } from "../src/core/course-map-build.ts";
+import { MAX_ARC_TOPICS } from "../src/core/contracts/course-arcs.ts";
 
 const view = (over: Partial<MapCourseView> = {}): MapCourseView => ({
 	topics: {},
@@ -272,6 +273,18 @@ describe("a course with arcs", () => {
 		assert.match(problems({ topics: [{ handle: "inner", title: "Inner products", arc: "geometry" }] , newArcs: [] }), /names arc "geometry", which is neither an arc of the course nor in newArcs/);
 		assert.match(problems({ moves: [{ topic: "ghost", arc: "systems", reason: "Chapter 4" }] }), /moves names "ghost", which is no topic of the course/);
 		assert.equal(answerProblems(answer({ moves: [{ topic: "span", arc: "systems", reason: "Chapter 4 uses it" }] }), withArcs), null, "a move he must ask for is no problem: the merge keeps it as a note");
+	});
+
+	it("never grows an arc past MAX_ARC_TOPICS: a topic for a full arc goes to the next arc, or the engine places it (Edo, 11 Dec 2026)", () => {
+		const fill = Object.fromEntries(Array.from({ length: MAX_ARC_TOPICS - 2 }, (_, i) => [`sys${i}`, topic(`System fact ${String.fromCharCode(97 + i)}`, { needs: ["elimination"] })]));
+		const full = { ...withArcs, topics: { ...withArcs.topics, ...fill }, topicArc: { ...withArcs.topicArc, ...Object.fromEntries(Object.keys(fill).map((k) => [k, "systems"])) } };
+		const pivots = (arc?: string): MapSubmit => ({ topics: [{ handle: "pivots", title: "Pivots", needs: ["elimination"], ...(arc ? { arc } : {}) }], order: ["pivots"] });
+		assert.match(answerProblems(pivots("systems"), full) ?? "", new RegExp(`arc "systems" would hold ${MAX_ARC_TOPICS + 1} topics, past the ${MAX_ARC_TOPICS} an arc holds: never grow a full arc`));
+		assert.equal(answerProblems(pivots("spectra"), full), null, "the next arc its prerequisites allow");
+		assert.equal(answerProblems(pivots(), full), null, "left out, the engine places it");
+		assert.match(answerProblems({ topics: [], order: [], moves: [{ topic: "trace", arc: "systems", reason: "Chapter 4" }] }, full) ?? "", /arc "systems" would hold/);
+		const stored = { ...full, topics: { ...full.topics, extra: topic("Extra") }, topicArc: { ...full.topicArc, extra: "systems" } };
+		assert.equal(answerProblems(pivots("spectra"), stored), null, "an arc stored past the bound blocks nothing it does not grow");
 	});
 
 	it("a twin by name folds only into an arc the new topic could join; elsewhere the agent tells them apart", () => {

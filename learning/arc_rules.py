@@ -18,6 +18,18 @@ from typing import Any
 
 # One live arc is the course again: nothing left to orient by.
 MIN_ARCS = 2
+# The most topics an arc holds, excluded ones included, since the map shows
+# them all (arcs.md, "Arc size"; the evidence is in the council's
+# round21/speed/arc-size-research.md). An arc ends in one mixed check with an
+# item per topic, the review and synthesis that an episode with too much new
+# material delays (Reigeluth, elaboration theory, ch. 7). Nine is the longest
+# run of new skills Khan Academy's units let pass before a quiz (2 to 9), and
+# the size that keeps whole the chapters textbooks write at this grain: 3 to
+# 10 sections in the demo courses' own books, a median of 6 in Stewart, 3 to
+# 8 lessons in Brilliant's units. Working-memory spans (Cowan's 4, Miller's
+# 7 plus or minus 2) bound what is held at one moment, not a course unit, so
+# they do not set it.
+MAX_ARC_TOPICS = 9
 ARC_EVENTS = (
     "formed",
     "added",
@@ -84,6 +96,18 @@ def live(record: dict[str, Any]) -> list[str]:
         if "arc" in topic and "excluded" not in topic
     }
     return [arc for arc in order(record) if arc in held]
+
+
+def full(record: dict[str, Any], arc: str) -> bool:
+    """Whether ``arc`` holds ``MAX_ARC_TOPICS`` topics or more, so a new topic
+    goes elsewhere."""
+    return len(members(record, arc)) >= MAX_ARC_TOPICS
+
+
+def over(record: dict[str, Any]) -> list[str]:
+    """Arcs holding more than ``MAX_ARC_TOPICS`` topics, in study order: a
+    record cut before the bound, which keeps them until a re-cut."""
+    return [arc for arc in order(record) if len(members(record, arc)) > MAX_ARC_TOPICS]
 
 
 def title(record: dict[str, Any], arc: str) -> str:
@@ -257,6 +281,23 @@ def _check_sizes(record: dict[str, Any]) -> None:
         raise ValueError(
             "arcs: one live arc equal to the course adds nothing to orient by; "
             "form at least two or none"
+        )
+
+
+def check_size(before: dict[str, Any], after: dict[str, Any]) -> None:
+    """H9: a save never leaves an arc over ``MAX_ARC_TOPICS`` that it formed,
+    added or grew. An arc stored over the bound before the bound existed
+    stays readable and is never grown, like a stored title (``names``)."""
+    for arc in over(after):
+        had = len(members(before, arc)) if arc in before["arcs"] else 0
+        held = len(members(after, arc))
+        if held <= had:
+            continue
+        raise ValueError(
+            f'arcs.{arc}: "{title(after, arc)}" would hold {held} topics, past the '
+            f"{MAX_ARC_TOPICS} an arc holds; split it along its ideas into arcs "
+            "that each answer their own question, in the material's order, or "
+            "give the new topics the next arc their prerequisites allow"
         )
 
 

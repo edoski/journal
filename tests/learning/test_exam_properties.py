@@ -8,7 +8,7 @@ from typing import Any
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
-from learning import agenda, capacity, progress, schema
+from learning import agenda, arc_rules, capacity, progress, schema
 from learning.capacity import Capacity, Limit, Weekday
 
 # The final review these tests were written for; a save derives it from his
@@ -341,7 +341,13 @@ def arc_cut_courses(draw: st.DrawFn) -> dict[str, Any]:
         for index, key in enumerate(keys)
     }
     cuts = sorted(draw(st.sets(st.integers(1, count - 1), max_size=count - 1)))
-    bounds = [0, *cuts, count]
+    # No arc holds more than the bound (arc_rules.MAX_ARC_TOPICS).
+    bounds = [0]
+    for cut in [*cuts, count]:
+        bounds += range(
+            bounds[-1] + arc_rules.MAX_ARC_TOPICS, cut, arc_rules.MAX_ARC_TOPICS
+        )
+        bounds.append(cut)
     arcs = [f"arc{index}" for index in range(len(bounds) - 1)]
     home = {
         key: arcs[next(i for i in range(len(arcs)) if bounds[i] <= n < bounds[i + 1])]

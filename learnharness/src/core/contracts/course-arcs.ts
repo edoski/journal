@@ -20,6 +20,12 @@ export function isArcState(value: unknown): value is ArcState {
 	return (ARC_STATES as readonly unknown[]).includes(value);
 }
 
+/** The most topics an arc holds, excluded ones included: the engine's
+ *  `MAX_ARC_TOPICS` (learning/arc_rules.py), which carries the sources and
+ *  the reason (arcs.md, "Arc size"). The engine refuses a save past it; the
+ *  app's builders read it to split or place before they save. */
+export const MAX_ARC_TOPICS = 9;
+
 export interface CourseMapArc {
 	handle: ArcHandle;
 	title: string;

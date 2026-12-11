@@ -210,8 +210,9 @@ export const DIGEST_DOCTRINE: readonly DoctrinePart[] = [{ file: "arcs.md", sect
  *  never settles an edge to make room for a cut. */
 export const ARC_EDGES_DOCTRINE: readonly DoctrinePart[] = [{ file: "course.md", sections: ["Building the path"], intro: false, step: 3 }];
 
-/** The grouping pass's cut step: what an arc is and how arcs are formed. */
-export const ARC_CUT_DOCTRINE: readonly DoctrinePart[] = [{ file: "arcs.md", sections: ["What an arc is", "Forming arcs"], intro: false }];
+/** The grouping pass's cut step: what an arc is, how large it may be, and
+ *  how arcs are formed. */
+export const ARC_CUT_DOCTRINE: readonly DoctrinePart[] = [{ file: "arcs.md", sections: ["What an arc is", "Arc size", "Forming arcs"], intro: false }];
 
 /** A producer's doctrine, read from `dir`. Throws like courseRecordPrompt
  *  when a section is renamed. */
