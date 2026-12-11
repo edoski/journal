@@ -233,6 +233,23 @@ export function openedHandoffText(opening: string): string {
 	);
 }
 
+/** The lesson's wake once the prober posed the first step's question too
+ *  (round 21, carry-in (a), Edo's lever of 23 Nov): the step and its
+ *  question reached him before the assessment streamed, so the teacher only
+ *  plans, from the whole assessment, while he answers, keeping the step's id
+ *  first; his answer arrives in his next message. */
+export function askedHandoffText(opening: string, question: string, nodeId: string): string {
+	return (
+		`The lesson's first step is already on my screen, written from the probe's assessment: "${opening.trim()}" ` +
+		`Its question is on my screen too, and I am working on it while you plan: "${question.trim()}" (nodeId "${nodeId}"). ` +
+		`Plan the full teaching arc from my current understanding to the goal understanding, with that step first, its id "${nodeId}". ` +
+		"Apply the teaching methodology in your system prompt, and find the optimal way to teach me this. " +
+		"Find the unconditional truths, plan the motivated derivations/discoveries, so every reasoning step has to land as obviously true. " +
+		"Take your time over the plan and really think it through, then call plan_init: it ends your turn, and my answer arrives in my next message. " +
+		"Send me nothing else and ask nothing; I'll interrupt if I want something else."
+	);
+}
+
 /** What the wake says of the probe's last answer, read from the record
  *  once the probe's turn has landed (round 15, m13: the first step opened
  *  "Your answer took the limit of the base alone…" under the feedback
@@ -268,21 +285,21 @@ export const TASK_HANDOFF_TEXT =
 	TASK_STEP_FIRST;
 
 /** The model-facing words of Continue pressed on an open task this session
- *  holds, when nothing in it waits on him (round 13, 2 M1): Continue
- *  Problem sheet 4 opened the sheet's finished chat with no turn, and his
- *  "let us continue the sheet" was planned as a lesson from the basics, so
- *  part (c) was put off to next time. The task's step is the record's, in
- *  the course brief above. The part's text from his material (`passage`),
- *  on his screen from the press, comes with it, so the turn reads no file
- *  to find it (round 18, M6). */
+ *  holds, when nothing in it waits on him (round 13, 2 M1: his "let us
+ *  continue the sheet" was planned as a lesson from the basics, so part (c)
+ *  was put off to next time). His screen shows the step, as the record names
+ *  it, and the part's text from his material (`passage`, round 18, M6); the
+ *  tutor reads these words with his first message after the press, which is
+ *  his try at the step (round 21, m7), so it reads no file and poses
+ *  nothing again. */
 export function taskContinueText(tasks: readonly string[], passage?: string | null): string {
 	const named = tasks.map((key) => `\`${key}\``).join(" and ");
 	return (
-		`[CONTINUE MY TASK] I pressed Continue on my open task ${named}. Carry on at its saved step, as the course record above gives it. ` +
-		(passage ? `My screen already shows its text from my material, so read no file for it:\n\n${passage}\n\n` : "") +
+		`[CONTINUE MY TASK] I pressed Continue on my open task ${named}, and my screen shows its saved step, as the course record gives it` +
+		(passage ? `, with its text from my material, so read no file for it:\n\n${passage}\n\n` : ". ") +
+		"What I send next is my own try at that step, or a question about it: mark a try as my answer to the step, and never pose the step again. " +
 		"It is my task, not a lesson: never a lesson on the topic from its basics. If you plan, plan only that step with plan_init, one node named for the part it is. " +
-		"If the step needs something from me first, such as a part's text, ask me for it in one plain line and end your turn; otherwise pose the step straight away. " +
-		`${TASK_STEP_FIRST} Never say this message.`
+		"Never work the step, or any part of it, yourself. If my try shows a gap, teach it then, on an example of your own, never on my task's own matrix or numbers. Never say this message."
 	);
 }
 
@@ -372,13 +389,13 @@ const DONE_GRADED = "An answer he sent before pressing it is still graded and sa
  *  Round 19's closes recited a day's whole plan ("Wednesday 11 November
  *  holds your Subspaces and spanning sets, Matrix multiplication, …"),
  *  left days "on your calendar" and left out what moved. */
-const DONE_RECEIPT = 'the days of the session\'s close receipt (`close` in your newest save\'s or close\'s result, else "The close receipt" below): copy `close.says` as written, which names exactly the topics this session answered, each with its day, the task that goes on and each start its saves moved; name no other topic, and never "on your calendar", "next time" or "a later day"';
+const DONE_RECEIPT = 'the session\'s close receipt (`close` in your newest save\'s or close\'s result, else "The close receipt" below): copy `close.says` as written, which says first where the question he left open waits and the day he picks it up, then names exactly the topics this session answered, each with its day, the task that goes on and each start its saves moved, each day once; name no other topic and no other work to pick up, no title in quotes, and never "on your calendar", "next time" or "a later day"';
 /** Where his half answer waits, and a start's title inside a sentence
  *  (round 18, m15: "…is waiting for you there. Because that lesson is
  *  unfinished, Any matrix represents a linear map moved …, and later
  *  starts moved too."). */
-const DONE_HALF = 'a question he left a half answer on (`draftKept`, `half_answer_on` in the close) is his half answer, waiting in this session by its name (your Invertible matrices lesson, your Probability review), never "there", with the day that lesson continues ("…, which continues tomorrow, Monday 9 November"), and a task step saved over it says to finish his half answer on that question, never that he wrote nothing; a start named inside a sentence has its title set off in quotes (Starting “Any matrix represents a linear map” moves to Tuesday 10 November), and every move he is told is named with its day, never as "later starts moved too"';
-const DONE_CLOSE = `Then close in at most two sentences: what he picks up next, named by its place (the kernel question, part (c) of the sheet), never by what it asks, then ${DONE_RECEIPT}; a topic not started is one he starts, never a review; ${DONE_HALF}. ${DONE_LIMITS}`;
+const DONE_HALF = 'a question he left a half answer on (`draftKept`, `half_answer_on` in the close) is his half answer, waiting in this session by its name (your Invertible matrices lesson, your Kernel and rank-nullity review), never "there", with the day `close.says` gives it ("…, which continues tomorrow, Monday 9 November"), and a task step saved over it says to finish his half answer on that question, never that he wrote nothing; every move he is told is named with its day, never as "later starts moved too"';
+const DONE_CLOSE = `Then close in at most two sentences: ${DONE_RECEIPT}; what he picks up is named by its place (the question you left open, part (c) of the sheet), never by what it asks; a topic not started is one he starts, never a review; ${DONE_HALF}. ${DONE_LIMITS}`;
 /** Practice keeps nothing of a problem dropped at Done for today, so its
  *  close names only what the record keeps (round 9, 3 m7: "You still have
  *  the kernel problem you closed … to pick up"), and only this session's:

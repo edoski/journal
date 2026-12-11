@@ -42,6 +42,7 @@ import {
 	DONE_TONIGHT_TEXT,
 	SETUP_DONE_TEXT,
 	HANDOFF_TEXT,
+	askedHandoffText,
 	openedHandoffText,
 	REVIEW_HANDOFF_TEXT,
 	TASK_HANDOFF_TEXT,
@@ -58,6 +59,7 @@ import {
 } from "./contracts/chat.ts";
 import { LESSON_PROGRESS_TOOL, lessonProgressOf } from "./contracts/plan.ts";
 import { compactAnswerForModel, normalizeQuestionType, type QuestionAnswerData } from "./question-core.ts";
+import { replyBudgetText } from "./voice-check.ts";
 import { chosenConfidence, type Confidence } from "./contracts/course.ts";
 import type { MarkResult } from "./contracts/marks.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
@@ -227,6 +229,13 @@ export function newAnswerResult(
 	toolName: string,
 	answer: unknown,
 	photos?: readonly Photo[],
+	/** His messages from Ask while this question was open, before he
+	 *  answered it (`asksWhileOpen`): the tutor's answers to them may be
+	 *  help (round 21, m15). */
+	askedFirst: readonly string[] = [],
+	/** What the tutor told him since his last answer, the step and its
+	 *  nudges or hints (`toldWhileOpen`): the reply says none of it again. */
+	told: readonly string[] = [],
 ): LhMessage & ToolResultMessage {
 	// A photo of his working rides the result as image parts after the
 	// answer, and the answer says it is there.
@@ -234,6 +243,10 @@ export function newAnswerResult(
 	// tutor saves names it (`question`), so his card shows that mark.
 	const compact = GRADED_QUESTION_TOOLS.includes(toolName) && isRealAnswer(answer) ? { question: toolCallId, ...compactAnswerForModel(answer as QuestionAnswerData) } : compactAnswerForModel(answer as QuestionAnswerData);
 	if (photos?.length) compact.photo = WORKING_PHOTO_NOTE;
+	if (askedFirst.length) compact.asked_first = [...askedFirst];
+	// The reply's budget and what is already said, before the first draft (round 21, m17).
+	const reply = replyOwed(answer, told);
+	if (reply) compact.reply = reply;
 	return {
 		id: newMessageId(),
 		role: "toolResult",
@@ -242,10 +255,67 @@ export function newAnswerResult(
 		content: [{ type: "text", text: JSON.stringify(compact) }, ...(photos ?? []).map((p) => ({ type: "image" as const, data: p.data, mimeType: p.mimeType }))],
 		// 0.87.1 narrowed ToolResultMessage.details to JsonRepresentation —
 		// our payloads are JSON-safe answer structures, so the cast is honest.
-		details: answer as ToolResultMessage["details"],
+		details: (askedFirst.length ? { ...(answer as object), askedFirst: [...askedFirst] } : answer) as ToolResultMessage["details"],
 		isError: false,
 		timestamp: Date.now(),
 	};
+}
+
+/** What the answer's turn must fit, said with it (round 21, m17): its
+ *  budget, the guard's own, and for a hint the cues already given on the
+ *  question, which it never says again. Null for a shown answer or a question set aside,
+ *  which set their own length. Pure. */
+function replyOwed(answer: unknown, told: readonly string[]): string | null {
+	const d = answer as { dismissed?: unknown; showMe?: unknown; hintRequested?: unknown } | null;
+	if (!d || typeof d !== "object" || d.dismissed === true || d.showMe === true) return null;
+	if (d.hintRequested !== true) return replyBudgetText("wrong");
+	const said = told.length ? ` Already said on this question, so never again in any words: ${told.map((t) => `"${t.trim()}"`).join(" ")}` : "";
+	return `${replyBudgetText("hint")}${said}`;
+}
+
+/** What the tutor told him while the question `pending` was open and
+ *  since his last answer before it: the messages he read, the step it asks
+ *  about and any nudge or hint on it (round 21, m17: a hint whose cue the
+ *  guard refused as already told, rewritten 16 s later). Pure. */
+export function toldWhileOpen(messages: readonly LhMessage[], pending: { tool: string; input: unknown }): string[] {
+	const key = sameQuestionKey(parseQuestionInput(pending.tool, pending.input)?.question ?? "");
+	if (!key) return [];
+	const failed = failedOutputCallIds(messages);
+	const told: string[] = [];
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const m = messages[i]!;
+		if (m.role === "toolResult" && (QUESTION_TOOLS as readonly string[]).includes(m.toolName) && isRealAnswer(m.details)) break;
+		if (m.role !== "assistant") continue;
+		const poses = m.content.flatMap((b) => (b.type === "toolCall" && (QUESTION_TOOLS as readonly string[]).includes(b.name) ? [sameQuestionKey(parseQuestionInput(b.name, b.arguments)?.question ?? "")] : []));
+		if (poses.some((k) => k !== key)) break;
+		const sent = m.content.flatMap((b) => (b.type === "toolCall" && b.name === SEND_TO_USER_TOOL && !failed.has(b.id) ? [sendToUserText(b)].filter((t): t is string => !!t?.trim()) : []));
+		told.unshift(...sent);
+	}
+	return told;
+}
+
+/** His messages from Ask while the question `pending` was open, before
+ *  his answer: each sent after an Ask marker, back to the question's first
+ *  pose (Ask sets it aside, and the tutor asks it again in the same words).
+ *  Round 21, m15: "why does one-to-one give onto for a square matrix? is
+ *  that rank-nullity?", answered with rank-nullity, then his answer with
+ *  exactly that step was saved "On your own". Pure. */
+export function asksWhileOpen(messages: readonly LhMessage[], pending: { tool: string; input: unknown }): string[] {
+	const key = sameQuestionKey(parseQuestionInput(pending.tool, pending.input)?.question ?? "");
+	if (!key) return [];
+	const asks: string[] = [];
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const m = messages[i]!;
+		if (m.role === "assistant") {
+			const poses = m.content.flatMap((b) => (b.type === "toolCall" && (QUESTION_TOOLS as readonly string[]).includes(b.name) ? [sameQuestionKey(parseQuestionInput(b.name, b.arguments)?.question ?? "")] : []));
+			if (poses.some((k) => k !== key)) break;
+			continue;
+		}
+		if (m.role === "toolResult" && (QUESTION_TOOLS as readonly string[]).includes(m.toolName) && !(m.details as { dismissed?: unknown } | null)?.dismissed) break;
+		const before = messages[i - 1];
+		if (m.role === "user" && before?.role === "custom" && before.customType === "asked") asks.unshift(typeof m.content === "string" ? m.content : m.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("\n"));
+	}
+	return asks.filter((a) => a.trim());
 }
 
 /** The probe→teach handoff wake: scaffolding, not speech — the model reads
@@ -271,7 +341,9 @@ export function withProbeFeedback<T extends LhMessage>(steer: T, record: readonl
 	if (steer.role !== "custom" || steer.customType !== "probe-handoff" || typeof steer.content !== "string") return steer;
 	// A lesson the probe opened is planned with its first step on his screen (round 20, M1).
 	const opening = steer.content === HANDOFF_TEXT ? probeOpeningOf(record) : null;
-	const content = opening ? openedHandoffText(opening) : steer.content;
+	// The prober posed the step's question too (round 21, carry-in (a)): the teacher only plans.
+	const asked = opening ? stepQuestionOf(record) : null;
+	const content = asked && opening ? askedHandoffText(opening, asked.question, asked.nodeId) : opening ? openedHandoffText(opening) : steer.content;
 	const said = probeFeedbackOf(record);
 	const feedback = opening && said ? said.filter((text) => text !== opening) : said;
 	// The step on his screen is what he read after his answer, when nothing else was.
@@ -315,6 +387,15 @@ export function probeOpeningOf(messages: readonly LhMessage[]): string | null {
 		m.role !== "assistant" ? [] : m.content.flatMap((b) => (b.type === "toolCall" && b.name === SEND_TO_USER_TOOL && !failed.has(b.id) ? [sendToUserText(b)].filter((t): t is string => !!t?.trim()) : [])),
 	);
 	return shown.at(-1) ?? null;
+}
+
+/** The lesson's first step's question the prober posed with the step
+ *  (round 21, carry-in (a)), while it waits on his answer: its words and
+ *  the step id the plan keeps. Null when none waits. Pure. */
+export function stepQuestionOf(messages: readonly LhMessage[]): { question: string; nodeId: string } | null {
+	const open = danglingQuestionOf(messages);
+	const args = open?.tool === "explain" ? (open.input as { question?: unknown; nodeId?: unknown } | null) : null;
+	return typeof args?.question === "string" && typeof args.nodeId === "string" ? { question: args.question, nodeId: args.nodeId } : null;
 }
 
 /** A `probe_done` call's opening, as his screen draws it, or null. */
@@ -693,6 +774,12 @@ export function newQuestionRepose(calls: ReadonlyArray<{ tool: string; input: To
 
 const REPOSE_MODEL = "synthetic-repose";
 
+/** Whether a message is the line of his Continue on a task
+ *  (`newTaskContinueMessage`). */
+export function isTaskContinue(m: LhMessage): boolean {
+	return m.role === "custom" && m.customType === "task-continue";
+}
+
 /** Whether a message is the app's re-pose of his left questions
  *  (`newQuestionRepose`). */
 export function isQuestionRepose(m: LhMessage): boolean {
@@ -770,13 +857,13 @@ export interface ContinuedTask {
 }
 
 /** His Continue on an open task the session holds, with nothing in it
- *  waiting on him (round 13, 2 M1): the turn carries on at the task's step.
- *  With the task's record (`task`), the transcript draws its title, the
- *  part's text from his material and the step he left it at the moment he
- *  presses, before the tutor's turn writes that step out (round 17, M8:
- *  Continue Problem sheet 4 showed "Thinking…" for 42 s before part (c);
- *  round 18, M6: the part's matrix waited 64 to 80 s). The model reads the
- *  content, which carries that text too, so it reads no file to find it. */
+ *  waiting on him (round 13, 2 M1): the transcript draws the task's title,
+ *  the part's text from his material and the step he left it at (`task`),
+ *  and no turn runs until he writes (round 21, m7: Continue Problem sheet 4
+ *  waited 36.5 s on a turn to post part (c) again, which the record already
+ *  held). It asks the tutor nothing by itself, so it is neutral, as Resume's
+ *  question posed again is; the model reads its content, which carries that
+ *  text too, with his first message, so it reads no file to find it. */
 export function newTaskContinueMessage(tasks: readonly string[], task?: ContinuedTask | null): LhMarkerMessage {
 	return {
 		id: newMessageId(),
@@ -1044,6 +1131,9 @@ export interface AnsweredQuestion {
 	asked?: string;
 	/** His answer as he wrote it, for a graded question's answer. */
 	words?: string;
+	/** What he asked from Ask while it was open, before he answered it
+	 *  (`asksWhileOpen`). */
+	askedFirst?: readonly string[];
 	/** A save that went through already recorded it, or its problem's
 	 *  conclude did. */
 	recorded: boolean;
@@ -1180,13 +1270,14 @@ function questionScan(messages: readonly LhMessage[]): { posed: Map<string, { ke
 		} else if (m.role === "toolResult" && GRADED_QUESTION_TOOLS.includes(m.toolName) && !m.isError && isRealAnswer(m.details)) {
 			const asked = posed.get(m.toolCallId);
 			if (!asked) continue;
-			const details = m.details as { confidence?: unknown; showMe?: unknown; text?: unknown };
+			const details = m.details as { confidence?: unknown; showMe?: unknown; text?: unknown; askedFirst?: unknown };
 			// A Show me shows its answer, whatever is saved of it.
 			if (details.showMe === true) revealed.add(asked.key);
 			else answeredOn.set(asked.key, [...(answeredOn.get(asked.key) ?? []), m.toolCallId]);
 			const confidence = chosenConfidence(details.confidence) ?? null;
 			const words = typeof details.text === "string" && details.text.trim() ? { words: details.text } : {};
-			answered.set(m.toolCallId, { tool: m.toolName, seenBefore: false, predicted: asked.predicted, confidence, ...(details.showMe === true ? { showMe: true } : {}), asked: asked.key, ...words, recorded: false });
+			const askedFirst = Array.isArray(details.askedFirst) ? details.askedFirst.filter((a): a is string => typeof a === "string") : [];
+			answered.set(m.toolCallId, { tool: m.toolName, seenBefore: false, predicted: asked.predicted, confidence, ...(details.showMe === true ? { showMe: true } : {}), asked: asked.key, ...words, ...(askedFirst.length ? { askedFirst } : {}), recorded: false });
 		}
 	}
 	for (const asked of posed.values()) asked.seen ||= asked.shownBy.some((id) => recorded.has(id));
@@ -1649,12 +1740,17 @@ export interface QuestionCall extends Omit<PendingQuestion, "key"> {
  * alone is NOT proof of a posed question: failed generations never execute
  * their calls, and older records can contain truncated/unvalidated inputs. */
 export function questionCallsOf(messages: readonly LhMessage[]): QuestionCall[] {
+	let his = false;
 	for (let mi = messages.length - 1; mi >= 0; mi--) {
 		const assistant = messages[mi]!;
+		if (assistant.role === "user") his = true;
 		if (assistant.role !== "assistant") continue;
 		// The plan drawn after the lesson's first question, and the thinking
-		// before it, leave that question open (round 20, M1).
-		if (drawsThePlanOnly(assistant)) continue;
+		// before it, leave that question open (round 20, M1); so does any
+		// reply since his last message that gives him nothing to read, as
+		// the save and the probe's end after the step's question the prober
+		// posed, or the teacher's reads before its plan (round 21, (a)).
+		if (drawsThePlanOnly(assistant) || (!his && givesHimNothing(assistant))) continue;
 		const answered = resultIdsFrom(messages.slice(mi + 1));
 		const calls: QuestionCall[] = [];
 		for (const [contentIndex, block] of assistant.content.entries()) {
@@ -1669,6 +1765,14 @@ export function questionCallsOf(messages: readonly LhMessage[]): QuestionCall[] 
 		return calls; // never revive older calls, even when this message has none
 	}
 	return [];
+}
+
+/** A reply with nothing he reads and nothing he answers: thinking, empty
+ *  text, and calls that neither speak to him nor ask or hand him work. */
+function givesHimNothing(assistant: AssistantMessage): boolean {
+	if (assistant.stopReason === "error" || assistant.stopReason === "aborted") return false;
+	return assistant.content.every((b) => b.type === "thinking" || (b.type === "text" && !b.text.trim()) ||
+		(b.type === "toolCall" && b.name !== SEND_TO_USER_TOOL && !(QUESTION_TOOLS as readonly string[]).includes(b.name) && b.name !== PRACTICE_PROBLEM_TOOL && MODE_HANDOFF_TOOLS[b.name] === undefined));
 }
 
 /** A reply that only thinks and draws the lesson's plan: nothing he reads. */
@@ -1785,7 +1889,7 @@ export function endsInQuestionRecovery(messages: readonly LhMessage[]): boolean 
 
 export type NativeInputCause = "learner" | "automatic" | "neutral" | "unrecognizable";
 /** Markers that carry context, never a new input. */
-export const NEUTRAL_MARKERS: readonly string[] = ["graph-context", "course-context", "session-mode", "plan-block", "problem-dismissed", "compaction", "session-resume"];
+export const NEUTRAL_MARKERS: readonly string[] = ["graph-context", "course-context", "session-mode", "plan-block", "problem-dismissed", "compaction", "session-resume", "task-continue"];
 
 /** Whether a message is an input that starts a new agent turn: exactly
  *  the messages `nativeInputCause` does not call neutral, decided without
@@ -1804,7 +1908,7 @@ export function nativeInputCause(message: AgentMessage, history: readonly AgentM
 	if (message.role === "system" || message.role === "assistant") return "neutral";
 	if (message.role === "custom") {
 		if (["probe-handoff", "mode-handoff", "subagent-steer", "subagent-abort", "setup-note"].includes(message.customType)) return "automatic";
-		if (["practice-thinking", "practice-next", "practice-request", "done-tonight", UNGRADED_ANSWER, "dispute", "task-continue"].includes(message.customType)) return "learner";
+		if (["practice-thinking", "practice-next", "practice-request", "done-tonight", UNGRADED_ANSWER, "dispute"].includes(message.customType)) return "learner";
 		return NEUTRAL_MARKERS.includes(message.customType) ? "neutral" : "unrecognizable";
 	}
 	if (message.role === "toolResult") {

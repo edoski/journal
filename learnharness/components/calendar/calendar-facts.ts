@@ -1,10 +1,10 @@
 import { isReviewSession, taskTopics, type CalendarCourse, type ChatListItem, type CourseMap, type CourseMapTask, type CourseMapTopic, type PlannedDay, type ScheduledDay, type TopicHandle } from "@/src/core";
 import { sessionState } from "@/components/nav/session-state";
 import { daysBetween, leftWords } from "@/components/unit-inbox/units";
-import { dayAndNearWords, distanceWords, heldExamWords, longDayWords, nextSessionWords, leftOutWords, lessonBegun, movedWords, overdueWords, startsAfterWords, type ExamGapTopic } from "@/components/study-words";
+import { dayAndNearWords, distanceWords, examLineWords, heldExamWords, longDayWords, nextSessionWords, leftOutWords, lessonBegun, movedWords, overdueWords, startsAfterWords, type ExamGapTopic } from "@/components/study-words";
 import { localDay, topicAction, type TopicAction } from "@/components/unit-inbox/topic-page/topic-facts";
-import { courseMove, nextStepOf, titleList, todaySteps, type CourseMove, type NextStep } from "@/components/study-home/study-facts";
-import { nowLine } from "@/components/study-home/needs-you";
+import { continueWords, courseMove, nextStepOf, titleList, todaySteps, type CourseMove, type NextStep } from "@/components/study-home/study-facts";
+import { needsYouNow, nowLine } from "@/components/study-home/needs-you";
 import { lessonTitle } from "@/components/study-home/agenda-rows/row-facts";
 
 /**
@@ -37,8 +37,8 @@ export type CalendarEntry =
 			road: readonly RoadWeek[];
 			finalReview: string | null;
 			doesNotFit: readonly string[];
-			/** The first topic the plan still starts before the exam, while some do not fit (`firstExamStart`). */
-			firstStart: string | null;
+			/** The exam line's words (`examLine`), drawn while some topics do not fit. */
+			line: string | null;
 			unreviewed: readonly ExamGapTopic[];
 			allStarted: boolean;
 			next: NextMove | null;
@@ -252,6 +252,14 @@ function openWorkStatus(course: CalendarCourse | undefined, chat: ChatListItem |
 	return step ? nowLine({ kind: "course", course, step }).slot : null;
 }
 
+/** Open work's title, Home's line's for it (`lessonTitle`): the session
+ *  holding it after its verb, else the course's step on it. Pure. */
+function taskTitle(course: CalendarCourse, chat: ChatListItem | null, task: CourseMapTask): string {
+	if (chat) return lessonTitle({ kind: "session", chat, course });
+	const step = todaySteps(course).find((s) => s.kind === "task" && s.key === task.key);
+	return step ? lessonTitle({ kind: "course", course, step }) : continueWords(task.title);
+}
+
 /** Continue on an open task: Home's move for the course's step on it. Pure. */
 function taskMove(course: CalendarCourse, chats: readonly ChatListItem[], task: CourseMapTask): CourseMove {
 	const step = todaySteps(course).find((s) => s.kind === "task" && s.key === task.key);
@@ -371,6 +379,9 @@ export function calendarEntries({
 	/** Each lesson left today whose rest goes on a later day: that day's
 	 *  entry is the left work, so today's says only what he did. */
 	const carried = new Set<string>();
+	/** Each session an entry of today already continues: an open task's
+	 *  holder, or the session its Continue opens. */
+	const heldToday = new Set<string>();
 	for (const studied of shown) {
 		const { map, due, planned, doesNotFit, finalReview } = studied;
 		const course = { workspace: map.workspace, title: map.title };
@@ -378,14 +389,17 @@ export function calendarEntries({
 		if (map.exam) {
 			const road = roadOf(planned, map.exam.date, titleOf, finalReview);
 			const allStarted = map.topics.length > 0 && road.length === 0 && doesNotFit.length === 0;
-			const step = nextStepOf(studied);
-			const next = map.exam.date > today && step.kind !== "none" ? { ...nextParts(step), on: (step.kind === "review" || step.kind === "topic") && step.on ? step.on : null, move: courseMove(studied, chats) } : null;
+			// The start the exam line names is its next step, so the panel offers what its line says (round 21, M1:
+			// "Start with Expectation and linearity." above a Next step that reviewed five topics).
+			const line = examLine(map);
+			const step: NextStep = line?.start && doesNotFit.length > 0 ? { kind: "topic", title: line.start.title, topics: [line.start.handle], fresh: true, planned: true } : nextStepOf(studied);
+			const next = map.exam.date > today && step.kind !== "none" ? { ...nextParts(step), on: (step.kind === "review" || step.kind === "topic") && step.on ? step.on : null, move: courseMove(studied, chats, step) } : null;
 			const reasons = map.exam.reasons ?? {};
 			const unreviewed = (map.exam.unreviewed ?? []).map((h): ExamGapTopic => {
 				const reason = reasons[h];
 				return reason ? { title: titleOf(h), reason } : { title: titleOf(h) };
 			});
-			entries.push({ kind: "exam", id: `exam:${map.workspace}`, day: map.exam.date, title: `${map.title} exam`, course, nextSession: nextSessionWords(map.exam), road, finalReview, doesNotFit: doesNotFit.map(titleOf), firstStart: firstExamStart(map)?.title ?? null, unreviewed, allStarted, next });
+			entries.push({ kind: "exam", id: `exam:${map.workspace}`, day: map.exam.date, title: `${map.title} exam`, course, nextSession: nextSessionWords(map.exam), road, finalReview, doesNotFit: doesNotFit.map(titleOf), line: line?.words ?? null, unreviewed, allStarted, next });
 		}
 		const facts = (topic: CourseMapTopic) => ({ title: topic.title, course, topic, action: topicAction(topic, map, chats) });
 		const review = (topic: CourseMapTopic, day: string, overdue: boolean) => {
@@ -430,15 +444,18 @@ export function calendarEntries({
 				heldBy.set(lesson.id, task);
 				continue;
 			}
-			// One piece of work, one name: an unfinished session that holds the
-			// task names it, as Home and the sidebar do (round 8: "Eigenvalues
-			// and eigenvectors" on Home, "Eigenvalues lesson: eigenspaces and
-			// diagonalising" here).
+			// One piece of work, one name: Home's line's, the unfinished session
+			// that holds the task after its verb, else the task's (round 8:
+			// "Eigenvalues and eigenvectors" on Home, "Eigenvalues lesson:
+			// eigenspaces and diagonalising" here; round 21, m6: "Problem sheet 4"
+			// beside Home's "Continue Problem sheet 4").
 			const holder = chats.find((chat) => chat.course?.workspace === map.workspace && !chat.courseDeleted && sessionState(chat) !== "finished" && holdsTask(chat, task, holders.map((t) => t.handle)));
 			// A review he left for next time rides with its topics' next review,
 			// which opens it, never an Unfinished row of its own (round 10, 1 m7).
 			if (holder && isReviewSession(holder) && sessionState(holder) === "left") continue;
-			entries.push({ kind: "task", id: `task:${map.workspace}#${task.key}`, day: today, title: holder?.title ?? task.title, course, task, topic: holders[0] ?? null, move: taskMove(studied, chats, task), status: openWorkStatus(studied, holder ?? null, task) });
+			const move = taskMove(studied, chats, task);
+			for (const held of [holder, move.kind === "open" ? move.chat : undefined]) if (held) heldToday.add(held.id);
+			entries.push({ kind: "task", id: `task:${map.workspace}#${task.key}`, day: today, title: taskTitle(studied, holder ?? null, task), course, task, topic: holders[0] ?? null, move, status: openWorkStatus(studied, holder ?? null, task) });
 		}
 		// The rest of work he left for next time today goes on the course's next study day the plan holds, as the close
 		// says it carries on (round 17, m14: only the next day's reviews showed). One entry that continues it, in the words
@@ -460,6 +477,18 @@ export function calendarEntries({
 			const id = task ? `task:${map.workspace}#${task.key}@${next}` : `left:${chat.id}@${next}`;
 			entries.push({ kind: "task", id, day: next!, title, course, task, topic: task ? (taskTopics(task, map)[0] ?? null) : sessionTopic(chat, courses), move: { kind: "open", chat }, status: leftWords(chat, next!) });
 		}
+	}
+	// Today's left work is Home's: each session Home's Today lists that no entry of today holds yet, a lesson or
+	// practice left on an earlier day, in Home's title and status ("Continue Eigenvalues and eigenvectors lesson ·
+	// Left off 8 Nov"), and its own day's entry says what he did (round 21, m6: 17 Nov listed neither Home's Eigen
+	// lesson nor its Rank practice). A review whose topics today's review holds is that review's entry, which opens it.
+	const home = today ? needsYouNow(shown, chats, today) : { lines: [], also: [] };
+	for (const line of [...home.lines, ...home.also]) {
+		const { row } = line;
+		if (row.kind !== "session" || !row.course || sessionDay(row.chat, today) === today || heldToday.has(row.chat.id)) continue;
+		if (isReviewSession(row.chat) && inReview(sessionTopics(row.chat, courses), reviewedToday.get(row.course.map.workspace))) continue;
+		carried.add(row.chat.id);
+		entries.push({ kind: "task", id: `left:${row.chat.id}@${today}`, day: today, title: line.title, course: { workspace: row.course.map.workspace, title: row.course.map.title }, task: null, topic: line.lead, move: { kind: "open", chat: row.chat }, status: line.slot });
 	}
 	for (const chat of chats) {
 		const workspace = chat.course?.workspace;
@@ -543,23 +572,35 @@ function listWords(items: readonly string[]): string {
 	return items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 
-/** The first topic the exam's plan still starts before the exam, the one
- *  the exam line says to start with (`examLineWords`): of the topics not
- *  started that the exam examines and that fit, the earliest the plan
- *  starts, in path order on one day, so on the exam eve it is the start
- *  Home's Today offers (round 20, M2). Null with none. Pure. */
-export function firstExamStart(map: Pick<CourseMap, "topics" | "exam">): CourseMapTopic | null {
+/** The exam line wherever it is drawn (Home, the course head, the
+ *  calendar's exam panel): its words (`examLineWords`) and its action,
+ *  `start`, the topic it says to start with when the plan starts it today,
+ *  which the head's popover and the panel's Next step offer first (round
+ *  21, M1: both offered only a review under "Start with Expectation and
+ *  linearity."). The topic it names is the first the plan still starts
+ *  before the exam: of the topics not started that the exam examines and
+ *  that fit, the earliest the plan starts, in path order on one day, so on
+ *  the exam eve it is the start Home's Today offers (round 20, M2); a later
+ *  one is named with its day. A lesson he began is no start. Null with no
+ *  exam ahead. Pure. */
+export interface ExamLine {
+	words: string;
+	start: CourseMapTopic | null;
+}
+
+export function examLine(map: Pick<CourseMap, "topics" | "exam" | "today">): ExamLine | null {
 	const { exam } = map;
-	if (!exam) return null;
+	if (!exam || exam.daysLeft < 0) return null;
 	const out = new Set<string>([...(exam.doesNotFit ?? []), ...(exam.leavesOut ?? [])]);
-	const fits = map.topics.filter((t) => t.level === "new" && t.starts !== undefined && t.starts < exam.date && !out.has(t.handle));
-	return fits.sort((a, b) => a.starts!.localeCompare(b.starts!))[0] ?? null;
+	const fits = map.topics.filter((t) => t.level === "new" && !lessonBegun(t) && t.starts !== undefined && t.starts >= map.today && t.starts < exam.date && !out.has(t.handle));
+	const first = fits.sort((a, b) => a.starts!.localeCompare(b.starts!))[0] ?? null;
+	return { words: examLineWords(exam, first && { title: first.title, day: first.starts! }, map.today), start: first?.starts === map.today ? first : null };
 }
 
 /** The topics the plan has no room to start before the exam, named: the
  *  course head's Which topics. */
 export function misfitWords(titles: readonly string[]): string | null {
-	return titles.length > 0 ? `No room before the exam to start ${listWords(titles)}` : null;
+	return titles.length > 0 ? `No room before the exam to start ${titleList(titles)}` : null;
 }
 
 /** True when no entry falls in [start, end). */

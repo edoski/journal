@@ -106,7 +106,7 @@ describe("calendar entries", () => {
 		assert.deepEqual(summary(entries), [
 			"2026-11-08 overdue Span",
 			"2026-11-08 review Basis",
-			"2026-11-08 task Problem sheet 4",
+			"2026-11-08 task Continue Problem sheet 4",
 			"2026-11-09 new Eigenvalues",
 			"2026-11-09 review Bayes' rule",
 			"2026-11-13 review Vectors",
@@ -138,12 +138,17 @@ describe("calendar entries", () => {
 		assert.equal(eigen?.kind === "new" && eigen.action.kind, "start");
 		const exam = entries.find((e) => e.kind === "exam");
 		assert.deepEqual(exam?.kind === "exam" && exam.doesNotFit, ["Eigenvalues"]);
-		assert.equal(misfitWords(["Eigenvalues", "Rank"]), "No room before the exam to start Eigenvalues and Rank");
+		// Round 21, m1: titles joined by commas, since a title may hold its own "and".
+		assert.equal(misfitWords(["Eigenvalues", "Rank and the column space"]), "No room before the exam to start Eigenvalues, Rank and the column space");
 		assert.equal(misfitWords([]), null);
 		// Round 20, M2: the panel's exam line is one sentence and the topic to start with, naming at most one topic.
-		assert.equal(examLineWords({ date: "2026-11-19", daysLeft: 2 }, "Expectation and linearity"), "Not every exam topic fits before Thursday. Start with Expectation and linearity.");
-		assert.equal(examLineWords({ date: "2026-12-03", daysLeft: 25 }, null), "Not every exam topic fits before 3 Dec.");
-		assert.equal(examLineWords({ date: "2026-11-19", daysLeft: 1 }, null), "Not every exam topic fits before tomorrow’s exam.");
+		assert.equal(examLineWords({ date: "2026-11-19", daysLeft: 2 }, { title: "Expectation and linearity", day: "2026-11-17" }, "2026-11-17"), "Not every exam topic fits before Thursday. Start with Expectation and linearity.");
+		assert.equal(examLineWords({ date: "2026-12-03", daysLeft: 25 }, null, "2026-11-08"), "Not every exam topic fits before 3 Dec.");
+		assert.equal(examLineWords({ date: "2026-11-19", daysLeft: 1 }, null, "2026-11-18"), "Not every exam topic fits before tomorrow’s exam.");
+		// Round 21, M1: a start the plan dates after today is named with its day, never as today's.
+		assert.equal(examLineWords({ date: "2026-11-19", daysLeft: 2 }, { title: "Stirling's formula", day: "2026-11-18" }, "2026-11-17"), "Not every exam topic fits before Thursday. Start Stirling's formula tomorrow.");
+		assert.equal(examLineWords({ date: "2026-11-27", daysLeft: 10 }, { title: "Variance", day: "2026-11-20" }, "2026-11-17"), "Not every exam topic fits before 27 Nov. Start Variance on Friday.");
+		assert.equal(examLineWords({ date: "2026-12-03", daysLeft: 25 }, { title: "Variance", day: "2026-11-30" }, "2026-11-08"), "Not every exam topic fits before 3 Dec. Start Variance on 30 Nov.");
 	});
 
 	it("says why a review waits on the day the plan holds it to, naming the exams it waits for, and only there", () => {
@@ -263,7 +268,7 @@ describe("calendar entries", () => {
 		assert.deepEqual(summary(entries), [
 			"2026-11-02 lesson Total probability, last week",
 			"2026-11-08 overdue Law of total probability",
-			"2026-11-08 task Problem sheet 2",
+			"2026-11-08 task Continue Problem sheet 2",
 			"2026-11-08 lesson Total probability and Bayes",
 		]);
 	});
@@ -278,7 +283,7 @@ describe("calendar entries", () => {
 		const entries = calendarEntries({ courses: [LA_TODAY], chats: [lesson], scope: null });
 		assert.deepEqual(summary(entries), ["2026-11-08 task Eigenvalues and eigenvectors"]);
 		const done = calendarEntries({ courses: [LA_TODAY], chats: [{ ...lesson, ended: "closed" }], scope: null });
-		assert.deepEqual(summary(done), ["2026-11-08 task Eigenvalues lesson: eigenspaces and diagonalisation", "2026-11-08 lesson Eigenvalues and eigenvectors"], "a finished lesson that only touched the topic leaves the task its own entry");
+		assert.deepEqual(summary(done), ["2026-11-08 task Continue Eigenvalues lesson: eigenspaces and diagonalisation", "2026-11-08 lesson Eigenvalues and eigenvectors"], "a finished lesson that only touched the topic leaves the task its own entry");
 		const yesterday = calendarEntries({ courses: [LA_TODAY], chats: [{ ...lesson, updatedAt: "2026-11-07T09:00:00" }], scope: null });
 		assert.equal(yesterday.filter((e) => e.day === TODAY).length, 1, "an older session stays on its own day; today keeps the task");
 	});
