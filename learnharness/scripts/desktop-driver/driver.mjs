@@ -2,14 +2,13 @@
 // The production desktop app on a scratch demo world, hidden, with CDP on a
 // given port: the one way to check the UI (AGENTS.md, "Checking the UI").
 //
-//   lease run --ports CDP,PORT -- sh -c 'node scripts/desktop-driver/driver.mjs --world <folder> --cdp $CDP --port $PORT [--lights]'
 //   node scripts/desktop-driver/driver.mjs --world <folder> [--cdp 9333] [--port N] [--size 1512x949] [--lights] [--build] [--show]
 //
 // --world   a scratch folder for the demo world; seeded on first use with the
 //           Logbook adapter (serve.mjs --prepare), whose environment the server
 //           then runs in, so nothing reads or writes his data, vault or keys.
 // --cdp     the DevTools port to drive the window on (puppeteer.connect, or client.mjs).
-// --port    the app server's port (one the system picks by default). On Edo's Mac both come from lease.
+// --port    the app server's port (one the system picks by default).
 // --size    the window's content size in points; Edo's is 1512x949 (a 1512x982 screen less the menu bar).
 // --lights  draw the traffic lights' stand-in over the page (always on Linux,
 //           the "Mac chrome" mode: the layout the Mac shows, with the lights where AppKit draws them).

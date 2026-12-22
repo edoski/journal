@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // Chiron's own Electron shell (electron/main.cjs) against a server already
-// running, with DevTools on a given port: the `shell` step of lease.toml's
-// `desktop` recipe, as the Spotlight launcher loads the shell against its own
+// running, with DevTools on a given port, as the Spotlight launcher loads the shell against its own
 // server (LH_DEV_URL: a server the shell does not start).
 //   node scripts/desktop-shell.mjs --url <server> --cdp <port> --control <port> --user-data <folder> [--size 1512x949] [--lights]
 // It runs the desktop driver's hidden shell (scripts/desktop-driver): on a Mac

@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-// Seeds Chiron's demo world into a folder of its own and lets it chat: the
-// `world` step of lease.toml's `app` and `desktop` recipes (AGENTS.md,
-// "Running Chiron"). The recipe names every path the app then reads, all
-// inside the folder; this script only fills it.
+// Seeds Chiron's demo world into a folder of its own and lets it chat
+// (AGENTS.md, "Running Chiron"). Whoever starts the app names every path it
+// then reads, all inside the folder; this script only fills it.
 //   node scripts/demo-world.mjs <world folder>
 //
 // 1. The world: the seed's own `seed.sh` plays a student's twelve weeks into
