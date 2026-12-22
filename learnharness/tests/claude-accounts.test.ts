@@ -39,7 +39,7 @@ const FOUR = {
 	claude_d: { driver: "claudeAgent", enabled: true, config: { homePath: "~/.claude-4" }, environment: [] },
 };
 
-test("enabled claudeAgent instances become accounts; the default home keeps the original provider id", () => {
+test("enabled claudeAgent instances become accounts; T3 Code's built-in one keeps the original provider id", () => {
 	const home = fakeHome({ instances: FOUR, secrets: { claudeAgent: "fake-token-main\n", claude_2: "fake-token-second" }, emails: { "": "main@example.com", ".claude-2": "second@example.com" } });
 	const accounts = loadClaudeAccounts({ home });
 	assert.deepEqual(accounts.map(publicClaudeAccount), [
@@ -55,21 +55,46 @@ test("enabled claudeAgent instances become accounts; the default home keeps the 
 
 test("every config dir T3 Code names is one the file tools refuse, enabled or not, token or profile, plus CLAUDE_CONFIG_DIR", () => {
 	const home = fakeHome({ instances: { ...FOUR, elsewhere: { driver: "claudeAgent", enabled: true, config: { homePath: "/Volumes/Data/claude-work" }, environment: tokenEnv } } });
-	assert.deepEqual(claudeConfigDirs({ home }, {}), [join(home, ".claude-2"), join(home, ".claude-off"), join(home, ".claude-4"), "/Volumes/Data/claude-work"]);
+	assert.deepEqual(claudeConfigDirs({ home }, {}), [join(home, ".claude"), join(home, ".claude-2"), join(home, ".claude-off"), join(home, ".claude-4"), "/Volumes/Data/claude-work"]);
 	assert.deepEqual(claudeConfigDirs({ home: fakeHome({}) }, { CLAUDE_CONFIG_DIR: "~/profiles/work" }), [join(root, `home-${homes}`, "profiles", "work")]);
 });
 
 test("an absolute homePath equal to ~/.claude is the default home too, and a profile there runs without a config dir", () => {
-	const home = fakeHome({ instances: { primary: { driver: "claudeAgent", enabled: true, displayName: "Primary", config: { homePath: "" } } } });
+	const home = fakeHome({ instances: { claudeAgent: { driver: "claudeAgent", enabled: true, displayName: "Primary", config: { homePath: "" } } } });
 	assert.deepEqual(loadClaudeAccounts({ home }).map(publicClaudeAccount), [{ providerId: "claude-subscription", label: "Primary", email: null, auth: "default" }]);
 	const absolute = fakeHome({ instances: {} });
-	writeFileSync(join(absolute, ".t3", "userdata", "settings.json"), JSON.stringify({ providerInstances: { x: { driver: "claudeAgent", enabled: true, config: { homePath: join(absolute, ".claude") } } } }));
+	writeFileSync(join(absolute, ".t3", "userdata", "settings.json"), JSON.stringify({ providerInstances: { claudeAgent: { driver: "claudeAgent", enabled: true, config: { homePath: join(absolute, ".claude") } } } }));
 	const [only] = loadClaudeAccounts({ home: absolute });
 	assert.equal(only!.providerId, "claude-subscription");
 	assert.deepEqual(claudeLaunch(only!, root), { configDir: undefined }, "T3's default home ignores any inherited CLAUDE_CONFIG_DIR");
 });
 
-test("without T3 Code, with unreadable settings, or with no default-home account, a synthetic default account stands in", () => {
+const token = (displayName: string, config?: { homePath: string }) => ({ driver: "claudeAgent", enabled: true, displayName, ...(config ? { config } : {}), environment: tokenEnv });
+
+test("accounts sharing the default home all appear, each on its own token, with the same ids in any order", () => {
+	const instances = { claude_b: token("B", { homePath: "" }), claudeAgent: token("Main"), claude_c: token("C", { homePath: "~/.claude" }) };
+	const secrets = { claudeAgent: "fake-token-main", claude_b: "fake-token-b", claude_c: "fake-token-c" };
+	const home = fakeHome({ instances, secrets, emails: { "": "someone@example.com" } });
+	const accounts = loadClaudeAccounts({ home });
+	assert.deepEqual(accounts.map(publicClaudeAccount), [
+		{ providerId: "claude-subscription-claude_b", label: "B", email: null, auth: "token" },
+		{ providerId: "claude-subscription", label: "Main", email: null, auth: "token" },
+		{ providerId: "claude-subscription-claude_c", label: "C", email: null, auth: "token" },
+	], "the shared folder's email names none of them");
+	const launches = accounts.map((account) => claudeLaunch(account, root)!);
+	assert.deepEqual(launches.map((launch) => launch.token), ["fake-token-b", "fake-token-main", "fake-token-c"]);
+	assert.equal(new Set(launches.map((launch) => launch.configDir)).size, 3, "no two share a private config dir");
+	const ids = (home: string) => Object.fromEntries(loadClaudeAccounts({ home }).map((account) => [account.instanceId, account.providerId]));
+	assert.deepEqual(ids(fakeHome({ instances: Object.fromEntries(Object.entries(instances).reverse()), secrets })), ids(home));
+});
+
+test("an account keeps its id when it moves onto the default home, and never takes the built-in account's when that is off", () => {
+	const [, own] = loadClaudeAccounts({ home: fakeHome({ instances: { claude_2: FOUR.claude_2 } }) });
+	const home = fakeHome({ instances: { claudeAgent: { ...token("Main"), enabled: false }, claude_2: token("Second") } });
+	assert.deepEqual(loadClaudeAccounts({ home }).map((account) => [account.providerId, account.label]), [["claude-subscription", "Claude Code"], [own!.providerId, "Second"]]);
+});
+
+test("without T3 Code, with unreadable settings, or without its built-in account, a synthetic default account stands in", () => {
 	const synthetic = { providerId: "claude-subscription", label: "Claude Code", email: "me@example.com", auth: "default", notInT3: true };
 	const missing = fakeHome({ emails: { "": "me@example.com" } });
 	assert.deepEqual(loadClaudeAccounts({ home: missing }).map(publicClaudeAccount), [synthetic]);

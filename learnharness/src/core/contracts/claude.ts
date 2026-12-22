@@ -5,8 +5,9 @@ export const CLAUDE_SUBSCRIPTION = { providerId: "claude-subscription", label: "
 
 const ACCOUNT_PREFIX = `${CLAUDE_SUBSCRIPTION.providerId}-`;
 
-/** The default home's account keeps the original id, so settings and sessions
- * saved before accounts existed still resolve; every other account is suffixed. */
+/** T3 Code's built-in account (or the plain `claude` standing in for it, null
+ * here) keeps the original id, so settings and sessions saved before accounts
+ * existed still resolve; every other account is suffixed with its instance id. */
 export function claudeProviderId(instanceId: string | null): string {
 	return instanceId === null ? CLAUDE_SUBSCRIPTION.providerId : `${ACCOUNT_PREFIX}${instanceId}`;
 }
