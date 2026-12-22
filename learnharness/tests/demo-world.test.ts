@@ -1,4 +1,4 @@
-/** scripts/demo-world.mjs, lease's `world` step, empties only a world it made or an empty folder. */
+/** scripts/demo-world.mjs empties only a world it made or an empty folder. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

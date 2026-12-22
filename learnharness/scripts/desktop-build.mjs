@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // Builds Chiron's production server as the packaged app runs it: `next build`
 // (output: "standalone"), then scripts/build-server.mjs, as `desktop:dist`
-// does. The `build` step of lease.toml's `desktop` recipe, which runs it again
-// whenever the app's source changes (the step's `inputs`).
+// does.
 //   node scripts/desktop-build.mjs
 // next build points the committed next-env.d.ts at the build's types (next dev
 // at its own): it is put back, so the checkout never reads as changed.

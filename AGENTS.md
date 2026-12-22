@@ -23,6 +23,9 @@ and holds LearnHarness (`learnharness/`), the study app that runs lessons on the
   lesson and keeps no learner state; its own `AGENTS.md`, `docs/architecture.md` and
   `docs/merged-study-system.md` govern its code. Its `.github/` is upstream's and does not run.
   What it takes from upstream, and the commit reviewed through, is recorded in `learnharness/UPSTREAM.md`.
+- `chiron/`: Chiron, the new study app that will replace LearnHarness (Electron, Vite + React, TypeScript,
+  AGPL-3.0). It stands alone: it uses neither the `learning` engine nor any other package here, and
+  keeps its own record. Its `README.md` and `AGENTS.md` govern its code.
 - `tests/`: behavior, external integrations, and rendering fixtures.
 - `tools/check.py`: full, package-focused or app quality checks.
 - `macos/Journal/`: native app and bundled sync runtime.
@@ -304,6 +307,7 @@ python tools/check.py sync
 python tools/check.py learning
 python tools/check.py finance
 python tools/check.py learnharness
+python tools/check.py chiron
 ```
 
 The gate runs Ruff lint/format checks, strict mypy, import-linter, and Python
@@ -311,11 +315,11 @@ behavior tests. Sync checks also verify unchanged rendering fixtures. The full g
 and the `learnharness` scope also run the app's `npm run typecheck`, `npm run lint`
 and `npm test` in `learnharness/`, after `npm ci` there (Ruff skips the folder); the
 `learning` scope runs the app's tests that use the engine's CLI and tutor references.
-CI (`.github/workflows/ci.yml`) runs the full gate on macOS and the app's standalone
+The full gate and the `chiron` scope run `npm run check` and `npm test` in `chiron/`; `python` is the full
+gate without the apps. CI (`.github/workflows/ci.yml`) runs all of it on macOS and LearnHarness's standalone
 build and boot smoke on macOS (Apple Silicon), the only platform the app ships for.
 
-On an agent machine, run each through `lease`: `lease run -- .venv/bin/python tools/check.py <scope>`
-(`learnharness/AGENTS.md`, "Running Chiron"). Add `--coverage` when coverage diagnostics are useful. For failure detail, run
+Add `--coverage` when coverage diagnostics are useful. For failure detail, run
 `python -m pytest tests/ -v --tb=short`. These deterministic checks establish code
 behavior, not teaching efficacy; native-host acceptance is documented in
 `docs/learning/behavioral-acceptance.md`.
