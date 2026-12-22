@@ -5,7 +5,7 @@ process.on("uncaughtException", (e) => {
 });
 const { ChildProcess } = require("node:child_process");
 const net = require("node:net");
-const { app, BrowserWindow, dialog, Notification } = require("electron");
+const { app, BrowserWindow, dialog, Menu, Notification } = require("electron");
 
 // speed.test.ts reads when the app first started a process or used the network.
 for (const [of, name] of [
@@ -40,4 +40,12 @@ app.on("browser-window-created", (_, win) => {
   away(win);
   win.on("show", () => away(win));
 });
-process.stdin.on("end", () => process.exit()).resume(); // the driver is gone, however it went
+process.stdin.on("end", () => process.exit()); // the driver is gone, however it went
+// It picks an account by name. The menu itself is on his screen, so it is never opened.
+process.stdin.on("data", (name) => {
+  app.emit("did-become-active");
+  const { submenu } = Menu.getApplicationMenu().items.find((x) => x.label === "Account");
+  submenu.items.find((x) => x.label === String(name))?.click();
+  const { items } = Menu.getApplicationMenu().items.find((x) => x.label === "Account").submenu;
+  console.log(`[account ${JSON.stringify(items.map((x) => [x.label, x.checked]))}]`);
+});

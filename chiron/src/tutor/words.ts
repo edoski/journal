@@ -33,6 +33,7 @@ export function repair(text: string): string {
 }
 
 interface Half {
+  change?: boolean;
   marks?: Mark[];
   say?: string;
   hint?: true;
@@ -74,6 +75,7 @@ export function sentences(text: string): string {
 }
 
 export interface Shown {
+  change?: boolean; // he asked for one: outside the lessons it comes before the words
   marks: Mark[]; // only once the whole list is written
   say: string;
   hint?: true;
@@ -83,7 +85,7 @@ export interface Shown {
 export function shown(json: string): Shown | undefined {
   const half = sofar(json);
   if (!half) return undefined;
-  const { marks, say, hint, ask } = half.reply;
+  const { change, marks, say, hint, ask } = half.reply;
   const last = Object.keys(half.reply).at(-1);
   const part = (text = "", unfinished: boolean) =>
     unfinished ? sentences(repair(text)) : repair(text);
@@ -92,6 +94,7 @@ export function shown(json: string): Shown | undefined {
   return {
     marks: last === "marks" ? [] : (marks ?? []),
     say: part(say, last === "say" && half.inside),
+    ...(change && { change }),
     ...(hint && { hint }),
     ...(question && { ask: { topics: ask!.topics ?? [], text: question, answer: "" } }),
   };

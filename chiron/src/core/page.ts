@@ -2,13 +2,13 @@
 import type { PageId } from "../api.ts";
 import type { Ask, Course, Day, Event, Mark } from "./log.ts";
 
-/** Where a page's events are filed, and its address. Home belongs to no course. */
+/** Where a page's events are filed, and its address. Home belongs to no course; a course's own page is no topic's. */
 export const place = (id: PageId) => {
-  const [course, page] = id.split("/");
-  return page ? { course: course!, page } : { course: "", page: id };
+  const [course = "", page = ""] = id === "home" ? ["", id] : id.split("/");
+  return { course, page };
 };
 export const pageOf = (e: { course: string; page: string }): PageId =>
-  e.course ? `${e.course}/${e.page}` : e.page;
+  [e.course, e.page].filter(Boolean).join("/");
 
 /** The turn answering these messages, and the reply that ends it. The first is owed until then, so no other turn has it. */
 export const turnId = (to: readonly string[]) => `r:${to[0]}`;
@@ -175,6 +175,10 @@ export function marked(events: readonly Event[]): Attempt[] {
   }
   return [...out.values()].filter((a) => !gone.has(a.id)).sort((a, b) => a.at.localeCompare(b.at));
 }
+
+/** The topic this one is in a course: itself, or the one it was merged into. */
+export const part = (map: Course | undefined, topic: string) =>
+  Object.entries(map?.topics ?? {}).find(([, t]) => t.was?.includes(topic))?.[0] ?? topic;
 
 /** After a merge, what was filed under the old topic counts for the one that absorbed it. Nothing stored changes. */
 export function current(events: readonly Event[], maps: Map<string, Course>): Event[] {

@@ -9,9 +9,47 @@ export const executable = () =>
   createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk-darwin-arm64/claude");
 
 const TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
-/** The year-long token T3 Code holds for its own default account, read as each Claude starts and kept nowhere. */
-function token(home = ""): string | undefined {
-  const [account, name] = ["claudeAgent", TOKEN].map((s) => Buffer.from(s).toString("base64url"));
+/** T3 Code's own default account, his until he picks another. */
+export const DEFAULT = "claudeAgent";
+interface Held {
+  driver: string;
+  enabled?: boolean;
+  displayName?: string;
+  environment?: { name: string }[];
+  config?: { homePath?: string };
+}
+
+/**
+ * T3 Code's Claude accounts that are switched on, read each time: ids and names, and no secret. Without T3 Code there
+ * is the Mac's own sign-in, under the same id as T3's default. Nothing comes back while the settings cannot be read.
+ */
+export function accounts(home = process.env.HOME ?? "") {
+  let all: Record<string, Held> | undefined;
+  try {
+    all = JSON.parse(
+      readFileSync(join(home, ".t3/userdata/settings.json"), "utf8"),
+    ).providerInstances;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
+    all = { [DEFAULT]: { driver: "claudeAgent", displayName: "This Mac’s own sign-in" } };
+  }
+  return Object.entries(all ?? {}).flatMap(([id, a]) => {
+    if (a.driver !== "claudeAgent" || a.enabled === false) return [];
+    // An account without a token is signed in to a folder of its own. One whose token has gone is signed out.
+    const own = !a.environment?.some((e) => e.name === TOKEN) && a.config?.homePath;
+    return [{ id, name: a.displayName ?? id, ...(own && { folder: own.replace(/^~/, home) }) }];
+  });
+}
+/** Why the account he picked cannot be used: another is his to choose, never the app's. */
+export function lost(picked?: string): Why | undefined {
+  const all = accounts();
+  if (!picked || all?.some((a) => a.id === picked)) return undefined;
+  return { is: all ? "gone" : "unread" };
+}
+
+/** The year-long token T3 Code holds for an account, read as each Claude starts and kept nowhere. */
+function token(home: string, id: string): string | undefined {
+  const [account, name] = [id, TOKEN].map((s) => Buffer.from(s).toString("base64url"));
   const file = join(home, ".t3/userdata/secrets", `provider-env-${account}-${name}.bin`);
   try {
     return readFileSync(file, "utf8").trim();
@@ -22,17 +60,24 @@ function token(home = ""): string | undefined {
 
 /**
  * Built from nothing, so no API key can reach Claude or be billed. With T3's token, `config` is Claude's own folder and
- * the token its only sign-in; without one, USER finds the Mac's in the keychain. Homebrew holds poppler: without it
- * Claude reads a whole PDF to see one page.
+ * the token its only sign-in. Without one, the account he picked has its own folder, and T3's default is the Mac's
+ * sign-in, which USER finds in the keychain. Homebrew holds poppler: without it Claude reads a whole PDF to see one page.
  */
-export function environment(config: string, from: NodeJS.ProcessEnv = process.env) {
+export function environment(
+  config: string,
+  id = DEFAULT,
+  from: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
   const kept = ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG"].flatMap((k) =>
     from[k] ? [[k, from[k]]] : [],
   );
-  const held = token(from.HOME);
+  const held = token(from.HOME ?? "", id);
+  const folder = accounts(from.HOME)?.find((a) => a.id === id)?.folder;
   return {
     ...Object.fromEntries(kept),
-    ...(held && { [TOKEN]: held, CLAUDE_CONFIG_DIR: config }),
+    ...(held
+      ? { [TOKEN]: held, CLAUDE_CONFIG_DIR: config }
+      : id !== DEFAULT && { CLAUDE_CONFIG_DIR: folder ?? config }),
     PATH: `/opt/homebrew/bin:${from.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin"}`,
     ENABLE_TOOL_SEARCH: "false",
     CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
@@ -40,10 +85,12 @@ export function environment(config: string, from: NodeJS.ProcessEnv = process.en
     CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1", // its replies would arrive all at once
     CLAUDE_CODE_MAX_RETRIES: "2", // offline is said within seconds, not minutes
     DISABLE_AUTOUPDATER: "1",
-  } as Record<string, string>;
+  };
 }
 
-export type Why = { is: "limit"; until?: number } | { is: "offline" | "signed out" | "stopped" };
+export type Why =
+  | { is: "limit"; until?: number }
+  | { is: "offline" | "signed out" | "stopped" | "gone" | "unread" };
 
 /** What a message says about why Claude cannot answer. It is only a reason once the turn has failed. */
 export function reason(m: SDKMessage): Why | undefined {
@@ -63,8 +110,8 @@ export function reason(m: SDKMessage): Why | undefined {
   return undefined;
 }
 
-/** `until` is in Unix seconds. */
-export function trouble(why: Why, answered: boolean, now = new Date()): string {
+/** `until` is in Unix seconds. `others`: T3 Code has another account he could use. */
+export function trouble(why: Why, answered: boolean, others: boolean, now = new Date()): string {
   const at = why.is === "limit" && why.until ? new Date(why.until * 1000) : undefined;
   const time = at?.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   const day = at?.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
@@ -75,6 +122,12 @@ export function trouble(why: Why, answered: boolean, now = new Date()): string {
     offline: "Claude can’t be reached. The Mac may be offline.",
     "signed out": "Claude is signed out. Signing in again in T3 Code fixes it.",
     stopped: "Claude stopped before it finished.",
+    gone: "The Claude account you picked is no longer in T3 Code.",
+    unread: "T3 Code’s accounts can’t be read just now.",
   }[why.is];
-  return `${what}${answered ? " Your answer is saved." : ""} Return tries again.`;
+  const act =
+    why.is === "gone"
+      ? "Pick another in the menu bar, under Account, then press Return."
+      : `Return tries again${why.is === "limit" && others ? ", or pick another account in the menu bar" : ""}.`;
+  return `${what}${answered ? " Your answer is saved." : ""} ${act}`;
 }

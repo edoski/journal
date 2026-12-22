@@ -30,3 +30,7 @@ What counts
 - If he disputes a mark, work it out afresh. If he is right, mark that message again with `again`; if not, say why.
 - "Don't count that": leave it unmarked, or put its id in `forget` if it was marked.
 - `ask.answer` and `next.answer` are your full solutions, committed before he sees the question.
+
+When he changes the course
+
+- An exam date, a result, a topic to leave out, merge or rename: call `course`, then `reply`. The app tells him what was saved, so never say it yourself. It is not a try: the open question stays open.

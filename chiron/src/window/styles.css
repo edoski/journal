@@ -108,13 +108,20 @@ aside .katex { font-size: 1em; }
 /* Home */
 .hm { padding-top: calc(50vh - 148px); }
 .hm h1 { text-align: center; margin-bottom: 28px; }
-.under1 { margin-top: 20px; text-align: center; font-size: 14px; line-height: 20px; color: var(--faint); }
+.under1 { margin-top: 20px; text-align: center; text-wrap: balance; font-size: 14px; line-height: 20px; color: var(--faint); }
 .under1 button:hover { color: var(--ink); }
 .under1 kbd { margin-left: 8px; }
 .under1 .sd { margin: 7px auto; }
 
 /* the course: its arcs beside the graph of the one he is looking at */
 .cp { width: min(1120px, calc(100vw - var(--side) - 96px)); margin: 0 auto; padding: 76px 0 40px; }
+.line { display: flow-root; margin-top: 6px; font-size: 14px; line-height: 20px; color: var(--quiet); }
+button.line:hover { color: var(--ink); }
+.line .sd { margin: 7px 0; }
+.line .comp { padding: 0; border-radius: 0; background: none; box-shadow: none; }
+.line #ink { min-height: 20px; font-size: 14px; line-height: 20px; }
+.line .tools { height: auto; margin: 0; }
+.line .tools button { display: none; }
 .cols { display: grid; grid-template-columns: 300px 1fr; gap: 40px; margin-top: 28px; }
 .arl { position: sticky; top: 76px; align-self: start; }
 .ar {
@@ -211,6 +218,20 @@ aside .katex { font-size: 1em; }
   user-select: text; transition: color .24s;
 }
 .u + .u { margin-top: 38px; }
+.photos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 90px; margin-bottom: 10px; }
+.photos > span { position: relative; }
+.photos > span > button:first-child, .photos span img { display: block; width: 120px; height: 90px; border-radius: 8px; }
+.photos span img { object-fit: cover; object-position: top; }
+.u .photos { margin: 0 -6px 8px; }
+.bare .photos { margin-bottom: 0; }
+.photos .x {
+  position: absolute; right: 4px; top: 4px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+  background: rgb(16 17 19 / .8); opacity: 0;
+}
+.photos span:hover .x, .photos .x:focus-visible { opacity: 1; }
+[popover] { margin: auto; animation: fadein .16s ease-out; }
+[popover]::backdrop { background: rgb(16 17 19 / .9); }
+.photos [popover] img { width: auto; height: auto; max-width: calc(100vw - 96px); max-height: calc(100vh - 96px); }
 .old .u, .dim .last .u, .turns:has(+ .open > .stamp) .u { color: var(--quiet); }
 .mk { position: absolute; top: calc(100% + 11px); right: 4px; font-size: 13px; line-height: 18px; color: var(--faint); white-space: nowrap; }
 .mk:hover, .mk:hover .not { color: var(--ink); }

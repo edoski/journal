@@ -16,7 +16,7 @@ export interface State {
   finding: boolean;
   scope?: string; // the course the sidebar is filtered to
   sel: number; // the row Home offers
-  seen?: string; // the last Home reply he has read
+  seen: Record<PageId, string>; // the last reply he has read on Home and on each course's page
   side: number;
   folded: boolean;
   width: number;
@@ -57,12 +57,16 @@ async function read() {
         : to,
   ]);
   if (mine !== reads) return;
+  // The topic he was on is now part of another: that page is his.
+  if (to.at === "page" && screen.at === "page" && screen.page.page !== to.page)
+    return go({ at: "page", page: screen.page.page });
   const words = { ...state?.words };
   const settle = (page: PageId, turns: Turn[]) => {
     if (!turns.some((t) => t.live && t.id === words[page]?.turn)) delete words[page];
   };
   settle("home", today.turns);
   if (screen.at === "page") settle(screen.page.page, screen.page.turns);
+  if (screen.at === "course") settle(screen.course.id, screen.course.turns);
   set({
     today,
     screen,
@@ -75,7 +79,7 @@ async function read() {
 
 export function go(to: Place): Promise<void> {
   const course = to.at === "page" ? courseOf(to.page) : to.at === "course" ? to.course : undefined;
-  if (state.screen.at === "home") readNote();
+  readNote();
   set({ finding: false, scope: state.scope === course ? course : undefined });
   want = to;
   moved = true;
@@ -83,15 +87,22 @@ export function go(to: Place): Promise<void> {
   return read();
 }
 
-/** Home's reply makes way for what comes next once he has moved on from it. */
+/** A reply outside the lessons makes way for what comes next once he has moved on from it. */
 export function readNote() {
-  const last = state.today.turns.at(-1);
-  if (last && !last.live && last.id !== state.seen) set({ seen: last.id });
+  const { screen, today, seen } = state;
+  if (screen.at === "page") return;
+  const [page, turns] =
+    screen.at === "home" ? ["home", today.turns] : [screen.course.id, screen.course.turns];
+  const last = turns.at(-1);
+  // One that is still owed has nothing to read yet, and its reply will come under the same id.
+  if (last?.say && !last.live && last.id !== seen[page])
+    set({ seen: { ...seen, [page]: last.id } });
 }
 
 export async function start() {
   state = {
     words: {},
+    seen: {},
     writing: false,
     finding: false,
     side: Number(localStorage.getItem("side")) || 256,

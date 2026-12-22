@@ -2,13 +2,65 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Course as Course_, PageId, Topic } from "../api.ts";
+import { Box } from "./box.tsx";
 import { across, arcLayout, drop, lights, lineHeight, wholeLayout } from "./graph.ts";
-import { useKey } from "./keys.ts";
+import { useReply } from "./home.tsx";
+import { ink, useKey } from "./keys.ts";
 import { Prose } from "./prose.tsx";
 import { go, useStore } from "./store.ts";
 
 const WHOLE = -1;
 const open = (page: PageId) => go({ at: "page", page });
+
+/** The exams, to read. A click makes one a line to write on, and what he writes there may change anything. */
+function Exams({ course: { id, exams, short, draft, turns, trouble } }: { course: Course_ }) {
+  const { chiron } = window;
+  const [at, setAt] = useState(0); // the line he clicked
+  const [writing, write] = useState(!!draft);
+  useKey("leave", () => (writing ? write(false) : false));
+  const { live, say, line } = useReply(id, turns);
+  const asks = !live && say.trimEnd().endsWith("?"); // below the line, so he can answer on it
+  const owed = !live && !trouble && turns.at(-1)?.say === ""; // with trouble, it waits for his Return
+  useEffect(() => {
+    if (writing || owed) chiron.open(id); // Claude starts
+  }, [writing]);
+  useEffect(() => write((now) => (live ? false : asks || now)), [live, asks]);
+  return (
+    <>
+      {exams.map((exam, i) => {
+        const his = i === Math.min(at, exams.length - 1);
+        if (his && writing)
+          return (
+            <div className="line" key={i}>
+              <Box page={id} on={exams.length > 1 ? exam : undefined} />
+            </div>
+          );
+        const click = () => {
+          setAt(i);
+          write(true);
+        };
+        // What he wrote is answered in the same place, until his next key, so nothing else moves.
+        return (
+          <button type="button" className="line" key={i} onClick={click}>
+            {his && (live || (say && !asks)) ? line : exam}
+          </button>
+        );
+      })}
+      {short.map((text) => (
+        <div className="line" key={text}>
+          <Prose md={text} inline />
+        </div>
+      ))}
+      {trouble ? (
+        <button type="button" className="line" onClick={() => chiron.retry(id)}>
+          {trouble}
+        </button>
+      ) : (
+        asks && <div className="line">{line}</div>
+      )}
+    </>
+  );
+}
 
 export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
   const { arcs, topics } = course;
@@ -36,9 +88,13 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
   };
   const point = (e: { target: EventTarget }) =>
     setLook((e.target as Element).closest<HTMLElement>("[data-page]")?.dataset.page);
-  useKey("up", () => show(arc - 1));
-  useKey("down", () => show(arc + 1));
-  useKey("send", () => here && open(here.page));
+  useKey("up", () => (ink() ? false : show(arc - 1)));
+  useKey("down", () => (ink() ? false : show(arc + 1)));
+  useKey("send", () => {
+    if (ink()?.value.trim()) return false;
+    if (course.trouble) return void window.chiron.retry(course.id);
+    return ink() ? false : here && open(here.page);
+  });
 
   const pane = useRef<HTMLDivElement>(null);
   const wires = () => {
@@ -81,6 +137,7 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
         onMouseLeave={() => setLook(undefined)}
       >
         <h1>{course.title}</h1>
+        <Exams course={course} />
         <div className="cols">
           <div className="arl">
             <button type="button" className={`ar${whole ? " on" : ""}`} onClick={() => show(WHOLE)}>

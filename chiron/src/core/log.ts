@@ -35,6 +35,7 @@ export interface Sitting {
   confirmed?: Day; // only from his own words
   topics: string[];
   form?: string; // written, five proofs, two hours
+  sat?: true; // on its confirmed date, and he has no result yet
   passed?: true; // a failed or missed date is simply removed from options
 }
 export interface Topic {
@@ -60,6 +61,7 @@ export interface Bodies {
   start: object; // he opened a topic that has no question waiting
   said: {
     text: string;
+    photos?: string[];
     sure?: "guess" | "sure";
     on?: string;
     helped?: boolean;
@@ -104,8 +106,11 @@ export type Event = {
 export const today = (d = new Date()): Day =>
   [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
 
-/** Where `kept` holds what he is typing on a page. */
+/** Where `kept` holds what he is typing on a page, and the photos with it. */
 export const draftOf = (page: string) => `draft/${page}`;
+export const photosOf = (page: string) => `photos/${page}`;
+/** Words he had not sent on a topic merged into this one, until the box has them. */
+export const movedOf = (page: string) => `moved/${page}`;
 
 const VERSION = 1;
 const KEPT_COPIES = 30;
@@ -121,10 +126,8 @@ const MUST: Record<Kind, string[]> = {
 
 export interface Record_ {
   events(): readonly Event[];
-  /** The same id again is a retry: nothing is added. */
+  /** The same id again is a retry: nothing is added. What he was writing goes with it, or none of it is done. */
   add(e: Event): boolean;
-  /** His words are in and the page's draft is gone, or neither. */
-  send(e: Event & { kind: "said" }): boolean;
   kept(key: string): string | undefined;
   keep(key: string, body: string | null): void;
   copy(): void;
@@ -230,7 +233,33 @@ export function openRecord(dir: string): Record_ {
     }
   }
 
-  function add(e: Event, draft?: string): boolean {
+  const kept = (key: string) =>
+    db?.prepare("SELECT body FROM kept WHERE key=?").get(key)?.body as string | undefined;
+  function keep(key: string, body: string | null) {
+    if (body === null) db?.prepare("DELETE FROM kept WHERE key=?").run(key);
+    else db?.prepare("INSERT OR REPLACE INTO kept VALUES(?,?)").run(key, body);
+  }
+
+  /** What he sent leaves the box. What he has not sent on a topic merged into another goes on there. */
+  function clear(e: Event) {
+    if (e.kind === "said") for (const at of [draftOf, photosOf]) keep(at(pageOf(e)), null);
+    if (e.kind !== "course") return;
+    for (const [id, { was = [] }] of Object.entries(e.body.map.topics))
+      for (const old of was) {
+        const [from, to] = [`${e.course}/${old}`, `${e.course}/${id}`];
+        const move = (a: string, b: string, join: (own: string, more: string) => string) => {
+          const [own, more] = [kept(b), kept(a)];
+          if (more) keep(b, own ? join(own, more) : more);
+          keep(a, null);
+        };
+        for (const at of [draftOf, movedOf]) move(at(from), movedOf(to), (a, b) => `${a}\n${b}`);
+        move(photosOf(from), photosOf(to), (a, b) =>
+          JSON.stringify([...JSON.parse(a), ...JSON.parse(b)]),
+        );
+      }
+  }
+
+  function add(e: Event): boolean {
     const db = live();
     if (events.length && events.at(-1)!.day < e.day) copy();
     while (unread.includes(e.id)) e = { ...e, id: `${e.id}~` }; // an unreadable row still holds its id
@@ -241,7 +270,7 @@ export function openRecord(dir: string): Record_ {
           "INSERT INTO event(id,at,day,course,page,kind,body) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
         )
         .run(e.id, e.at, e.day, e.course, e.page, e.kind, JSON.stringify(e.body));
-      if (changes && draft) db.prepare("DELETE FROM kept WHERE key=?").run(draft);
+      if (changes) clear(e);
       db.exec("COMMIT");
       if (changes) events.push(e);
       return !!changes;
@@ -255,14 +284,9 @@ export function openRecord(dir: string): Record_ {
   load();
   return {
     events: () => events,
-    add: (e) => add(e),
-    send: (e) => add(e, draftOf(pageOf(e))),
-    kept: (key) =>
-      db?.prepare("SELECT body FROM kept WHERE key=?").get(key)?.body as string | undefined,
-    keep(key, body) {
-      if (body === null) db?.prepare("DELETE FROM kept WHERE key=?").run(key);
-      else db?.prepare("INSERT OR REPLACE INTO kept VALUES(?,?)").run(key, body);
-    },
+    add,
+    kept,
+    keep,
     copy,
     /** The newest good copy takes the record's place. The damaged file is set aside, never deleted. */
     restore() {

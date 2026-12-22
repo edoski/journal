@@ -1,6 +1,6 @@
 // The app: one window over one record and one tutor. This file only connects them.
 import { randomUUID } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   app,
@@ -8,16 +8,20 @@ import {
   dialog,
   ipcMain,
   Menu,
+  type MenuItemConstructorOptions,
   nativeTheme,
   powerMonitor,
+  protocol,
   type Rectangle,
   shell,
 } from "electron";
 import type { Chiron, PageId } from "./api.ts";
-import { draftOf, openRecord, today } from "./core/log.ts";
-import { page as meaning, pageOf, place } from "./core/page.ts";
+import { draftOf, movedOf, openRecord, photosOf, today } from "./core/log.ts";
+import { page as meaning, pageOf, part, place } from "./core/page.ts";
 import { read, reveal, today as todays, wants } from "./core/review.ts";
 import { courseView, find, notice, pageView, todayView } from "./core/views.ts";
+import { addPhoto, photoFile } from "./photos.ts";
+import { accounts, DEFAULT } from "./tutor/claude.ts";
 import { createTutor } from "./tutor/tutor.ts";
 
 const his = join(app.getPath("appData"), "Chiron");
@@ -52,10 +56,18 @@ function run() {
     changed,
     words: (w) => tell("words", w),
     claude: env.CHIRON_CLAUDE,
+    account: () => record.kept("account"),
     home,
   });
+  const photos = (page: PageId): string[] => JSON.parse(record.kept(photosOf(page)) ?? "[]");
+  const keepPhotos = (page: PageId, ids: string[]) => {
+    record.keep(photosOf(page), ids.length ? JSON.stringify(ids) : null);
+    changed();
+  };
   const now = () => ({
     drafts: (page: PageId) => record.kept(draftOf(page)),
+    photos,
+    moved: (page: PageId) => record.kept(movedOf(page)),
     busy: tutor.busy(),
     trouble: tutor.trouble,
     notice: notice(record),
@@ -69,7 +81,7 @@ function run() {
   /** The page as he sees it: the question in front of him, and whether the tutor should begin. */
   const see = (page: PageId) => {
     const all = read(record.events(), day());
-    const rows = todays(all.items, day());
+    const rows = todays(all, day());
     const item = all.all.find((x) => x.key === page);
     return { open: item && reveal(item, rows), begin: !!item && wants(item, rows) };
   };
@@ -82,8 +94,13 @@ function run() {
     const { rows } = read(record.events(), day());
     return meaning([...rows.filter((e) => pageOf(e) === page), now]).open;
   };
+  /** Where a page is now: a change typed on Home may have merged its topic into another under him. */
+  const here = (id: PageId) => {
+    const { course, page } = place(id);
+    return pageOf({ course, page: part(read(record.events(), day()).maps.get(course), page) });
+  };
   const run = (page: PageId) => {
-    tutor.start(page);
+    tutor.start(here(page));
     changed();
   };
 
@@ -92,11 +109,12 @@ function run() {
     async today() {
       return todayView(record.events(), day(), now());
     },
-    page: async (page) => pageView(record.events(), day(), page, now()),
-    course: async (id) => courseView(record.events(), day(), id),
+    page: async (page) => pageView(record.events(), day(), here(page), now()),
+    course: async (id) => courseView(record.events(), day(), id, now()),
     find: async (words) => find(record.events(), day(), words),
-    async open(page) {
+    async open(asked) {
       if (record.damaged) return;
+      const page = here(asked);
       if (see(page).begin) record.add({ ...event(page), kind: "start", body: {} });
       tutor.warm(page);
       const next = first && todayView(record.events(), day(), now()).rows[0]?.page;
@@ -106,8 +124,11 @@ function run() {
     },
     async say(id, page, text, how = {}) {
       const open = asking(page);
-      const body = { text, ...how, on: open?.id, helped: open?.helped };
-      record.send({ ...event(page, id), kind: "said", body });
+      const sent = photos(page);
+      if (!text && !sent.length) return;
+      const own = { on: open?.id, helped: open?.helped };
+      const body = { text, ...how, ...own, ...(sent.length && { photos: sent }) };
+      record.add({ ...event(page, id), kind: "said", body });
       run(page);
     },
     async hint(page) {
@@ -118,7 +139,28 @@ function run() {
     },
     stop: (page) => tutor.stop(page),
     retry: async (page) => run(page),
-    draft: (page, text) => record.keep(draftOf(page), text || null),
+    draft(page, text, took) {
+      if (here(page) !== page) return; // what he wrote there has moved
+      record.keep(draftOf(page), text || null);
+      if (took) record.keep(movedOf(page), null);
+    },
+    async photo(page, files) {
+      let failed: unknown;
+      for (const file of files)
+        try {
+          const id = await addPhoto(home, file);
+          keepPhotos(here(page), [...photos(here(page)), id]);
+        } catch (e) {
+          failed = e;
+        }
+      if (failed) throw failed;
+    },
+    async discard(page, photo) {
+      const all = photos(page);
+      if (!all.includes(photo)) return; // sent meanwhile, so it is part of the record
+      keepPhotos(page, all.toSpliced(all.indexOf(photo), 1));
+      rmSync(photoFile(home, photo), { force: true });
+    },
     async restore() {
       record.restore();
       changed();
@@ -126,6 +168,12 @@ function run() {
   };
   for (const [name, call] of Object.entries(calls))
     ipcMain.handle(name, (_, ...args) => (call as (...args: unknown[]) => unknown)(...args));
+
+  // The window's one way to a file: photo:<id>.
+  protocol.handle(
+    "photo",
+    ({ url }) => new Response(readFileSync(photoFile(home, new URL(url).pathname))),
+  );
 
   const browse = (url: string) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
@@ -171,27 +219,47 @@ function run() {
     accelerator: `Command+${key}`,
     click: () => (win ? tell("menu", name) : show()),
   });
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      { role: "appMenu" },
-      { role: "editMenu" },
-      {
-        label: "View",
-        submenu: [
-          item("New", "N", "new"),
-          item("Find", "K", "find"),
-          item("Sidebar", "B", "fold"),
-          { type: "separator" },
-          { role: "resetZoom" },
-          { role: "zoomIn" },
-          { role: "zoomOut" },
-          { type: "separator" },
-          { role: "togglefullscreen" },
-        ],
+  /** T3 Code's accounts, by its names. A tick is on the one in use, and on none if that has gone. */
+  const account = (): MenuItemConstructorOptions[] => {
+    const all = accounts();
+    if (!all?.length)
+      return [{ label: `${all ? "No" : "Can’t read the"} accounts in T3 Code`, enabled: false }];
+    return all.map(({ id, name }) => ({
+      label: name,
+      type: "checkbox",
+      checked: id === (record.kept("account") ?? DEFAULT),
+      click() {
+        record.keep("account", id);
+        tutor.renew();
+        menu();
       },
-      { role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close" }] },
-    ]),
-  );
+    }));
+  };
+  const menu = () =>
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        { role: "appMenu" },
+        { role: "editMenu" },
+        {
+          label: "View",
+          submenu: [
+            item("New", "N", "new"),
+            item("Find", "K", "find"),
+            item("Sidebar", "B", "fold"),
+            { type: "separator" },
+            { role: "resetZoom" },
+            { role: "zoomIn" },
+            { role: "zoomOut" },
+            { type: "separator" },
+            { role: "togglefullscreen" },
+          ],
+        },
+        { label: "Account", submenu: account() },
+        { role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close" }] },
+      ]),
+    );
+  menu();
+  app.on("did-become-active", menu); // he is back from T3 Code, and only now can the menu be opened
 
   let shown = day();
   const wake = () => {

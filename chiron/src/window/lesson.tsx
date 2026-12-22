@@ -4,6 +4,7 @@ import { Component, memo, type ReactNode } from "react";
 import type { His, Page, Turn as TurnOf, Words } from "../api.ts";
 import { Box, dispute } from "./box.tsx";
 import { ink, useKey } from "./keys.ts";
+import { Photos } from "./photos.tsx";
 import { Prose } from "./prose.tsx";
 import { go, useStore } from "./store.ts";
 
@@ -17,7 +18,8 @@ function Said({ page, his, mark = his.mark }: { page: string; his: His; mark?: H
   const to = from + (mark?.at?.length ?? 0);
   const [, word, rest] = /^([^,]*)(.*)$/.exec(mark?.text ?? "")!;
   return (
-    <div className="u" data-k={his.id}>
+    <div className={`u${text ? "" : " bare"}`} data-k={his.id}>
+      <Photos ids={his.photos ?? []} />
       {from < 0 ? (
         text
       ) : (
@@ -267,7 +269,7 @@ export function Lesson({ page }: { page: Page }) {
   const onward = () => go(next ? { at: "page", page: next.page } : { at: "home" });
 
   useKey("send", () => {
-    if (ink()?.value.trim()) return false;
+    if (ink()?.value.trim() || page.photos.length) return false;
     if (trouble) return void window.chiron.retry(id);
     if (closed) return void onward();
   });
@@ -328,7 +330,7 @@ export function Lesson({ page }: { page: Page }) {
           <>
             {closed.back && (
               <p className="back" data-k="back">
-                This comes back on {closed.back}.
+                {closed.back}
               </p>
             )}
             <button type="button" className="nx" data-k="next" onClick={onward}>
