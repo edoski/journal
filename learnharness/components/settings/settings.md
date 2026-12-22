@@ -34,7 +34,7 @@ The Subscriptions group's box holds rows parted by hairlines, each padded 12 × 
 
 | Part | Words |
 |---|---|
-| name (13/18, full ink) | the email the account signs in with, from Claude Code or its config folder's `.claude.json` (round 4: T3 Code's one-letter names "Claude · A/E/F" meant nothing); without an email, T3 Code's name for it. When two rows share an email, each adds ", named E in T3 Code" in muted ink so they never read the same |
+| name (13/18, full ink) | the email the account signs in with, from Claude Code or its config folder's `.claude.json` (round 4: T3 Code's one-letter names "Claude · A/E/F" meant nothing); without an email, T3 Code's name for it, as for token accounts that share a config folder, whose `.claude.json` can't say which account a token is. When two rows share an email, each adds ", named E in T3 Code" in muted ink so they never read the same |
 | sign-in (12/16 muted) | "Signed in through Claude Code", with "on the Max plan" when Claude Code reports the plan; the other states say what to do |
 | usage (12/16 muted) | no percentage (Edo's ruling): "Plenty left this week", "About half left this week", "Little left this week" or "Nothing left this week", then ", resets Tuesday 13:00"; at a limit, "At its limit until Tuesday 04:00". The bands are thirds of what Claude Code reports, the coarsest split that tells carrying on from watching it from switching soon |
 

@@ -24,6 +24,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadClaudeAccounts } from "../src/agent/claude-accounts.ts";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SEED = process.env.LH_DEMO_SEED ?? path.join(os.homedir(), ".config", "logbook", "adapters", "journal", "seed");
@@ -116,7 +117,7 @@ function shareClaude(world) {
 	fs.writeFileSync(path.join(userdata, "settings.json"), JSON.stringify({ providerInstances }, null, 1));
 	if (shared.length === 0) return;
 	const first = firstAccount(shared.map(([id]) => id));
-	const provider = instances[first].config?.homePath ? `claude-subscription-${first}` : "claude-subscription";
+	const provider = loadClaudeAccounts({ home }).find((account) => account.instanceId === first).providerId;
 	const file = path.join(world, "data", "settings.json");
 	const settings = JSON.parse(fs.readFileSync(file, "utf8"));
 	let moved = false;
