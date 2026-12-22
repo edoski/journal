@@ -18,7 +18,7 @@ env:
 
 jobs:
   gate:
-    # The Python packages and the study app, through tools/check.py. The
+    # The Python packages and the old study app, through tools/check.py. The
     # project targets macOS. The venv sits at .venv because the app runs the
     # engine as <repository>/.venv/bin/python, so its real-engine tests run.
     name: Python and app gate
@@ -37,9 +37,27 @@ jobs:
       - run: python -m venv .venv && .venv/bin/pip install -e '.[dev]'
       - run: npm ci
         working-directory: learnharness
-      - run: .venv/bin/python tools/check.py
+      - run: .venv/bin/python tools/check.py python
+      - run: .venv/bin/python tools/check.py learnharness
         env:
           LH_REQUIRE_REAL_ENGINE: "1"
+
+  chiron:
+    # The new study app, driven through its real window by a scripted Claude.
+    name: Chiron
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: chiron/package-lock.json
+      - run: brew install poppler
+      - run: npm ci
+        working-directory: chiron
+      - run: python3 tools/check.py chiron
 
   standalone:
     # The study app's desktop server payload, on Apple Silicon like the app.

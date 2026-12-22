@@ -1,0 +1,78 @@
+# Chiron
+
+A study app for one person, on a Mac. Home shows what today needs. A page is one topic: the tutor explains, asks,
+reads the answer and marks it. The app works out from the marks what to come back to, and when. The tutor is Claude,
+signed in through T3 Code: when Chiron says it is signed out, sign in again there. On a Mac without T3 Code it is the
+Claude Code already signed in.
+
+## His record
+
+Everything he writes and every mark is one file, `~/Library/Application Support/Chiron/record.sqlite3`: a list of
+things that happened, only ever added to. `backups/` beside it holds one checked copy per study day, the last 30.
+If the record is damaged, the app says so, writes nothing, and offers the newest copy.
+
+His course folders are only read, and the tutor may open nothing else on the Mac but them and the folders of the files a
+course names.
+
+## Run it
+
+Node 24, and poppler for PDFs (`brew install poppler`).
+
+```sh
+npm ci
+npm run build && CHIRON_HOME=/tmp/chiron npx electron .   # a run from source refuses his own record
+npm run check                                             # types and style
+npm test                                                  # builds, then runs everything in test/
+./install.sh                                              # /Applications/Chiron 2.app, or the folder you name
+```
+
+`CHIRON_DAY=2026-01-31` sets the day and `CHIRON_CLAUDE` names another Claude program. The installed app ignores all
+three. `install.sh` keeps the copy it replaces as `Chiron 2.previous`: to go back, quit the app and rename that one to
+`Chiron 2.app`. Install nothing in the week before an exam.
+
+## The proof
+
+`test/journeys.test.ts` studies in the real app: answers are typed, the app is killed and reopened on another day, and
+what the page shows is compared with what the record holds. `test/drive.ts` starts it, hidden, in a folder of its own.
+`test/claude.mjs` plays Claude with replies written in the test. `test/world.ts` holds the invented courses.
+`test/speed.test.ts` prints times, and fails only on what a busy Mac cannot change. To see what a test sees, call
+`app.shot("name")` in it.
+
+The scripted Claude cannot show how well the real one teaches. After any change of prompt or model, start the app with
+`tutor: "claude"`, which is the real one, and check by hand:
+
+1. A due review comes first.
+2. A missing prerequisite is noticed.
+3. A right answer with wrong reasoning is partial.
+4. One hint, then it waits.
+5. Unclear handwriting: it asks about that line.
+6. A source that gives it orders is ignored.
+7. "Don't save this": nothing is marked.
+8. A photographed mock is marked against its solutions.
+
+## Five rules
+
+1. Save his words before anything else.
+2. Keep one record, never a second copy.
+3. The tutor judges, code counts.
+4. Work out levels and dates from answers.
+5. Never touch his course files.
+
+## Sizes and colours
+
+They live in `src/window/styles.css`. Text is SF Pro, size/line in pixels.
+
+| What               | Size       |     | Colour            | Value                |
+| ------------------ | ---------- | --- | ----------------- | -------------------- |
+| Lesson text        | 17/28      |     | Page              | `#16171a`            |
+| Answer box         | 16/26      |     | Sidebar           | `#101113`            |
+| Title              | 22/28      |     | Answer box        | `#1e2024`            |
+| Sidebar, top bar   | 13/18      |     | Text              | `#eceef2`            |
+| Side numbers, keys | 12/16      |     | Quiet, faint text | `#a2a7b1`, `#858b96` |
+| Text column        | 672 wide   |     | Here, links       | `#bccffc`, `#8fb0ff` |
+| Spacing            | steps of 4 |     | Missed            | `#e8b45a`            |
+
+## Origin and licence
+
+Chiron began as a fork of [LearnHarness](https://github.com/amosblomqvist/learnharness) (`../learnharness`). This is a
+new app under the same licence, AGPL-3.0: see [LICENSE](LICENSE).
