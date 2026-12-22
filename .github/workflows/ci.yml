@@ -35,7 +35,8 @@ jobs:
           cache: npm
           cache-dependency-path: learnharness/package-lock.json
       - run: python -m venv .venv && .venv/bin/pip install -e '.[dev]'
-      - run: npm ci
+      # Electron downloads itself on first use: once here, not by several test files at the same time.
+      - run: npm ci && npx install-electron
         working-directory: learnharness
       - run: .venv/bin/python tools/check.py python
       - run: .venv/bin/python tools/check.py learnharness
@@ -55,7 +56,7 @@ jobs:
           cache: npm
           cache-dependency-path: chiron/package-lock.json
       - run: brew install poppler
-      - run: npm ci
+      - run: npm ci && npx install-electron # once, before the tests run side by side
         working-directory: chiron
       - run: python3 tools/check.py chiron
 
