@@ -174,7 +174,8 @@ export async function open(x: {
     async close() {
       await app.quit();
       server.close();
-      fs.rmSync(home, { recursive: true, force: true });
+      // Chromium's helpers outlive the app by a moment and may still write here.
+      fs.rmSync(home, { recursive: true, force: true, maxRetries: 10 });
     },
   };
   async function end(signal: NodeJS.Signals) {
