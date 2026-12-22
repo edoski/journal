@@ -48,7 +48,8 @@ cp -cR "$sdk" "$files/$sdk"
 
 # A real identity keeps his folder permissions from one install to the next.
 who=$(security find-identity -p codesigning -v | awk -F'"' '/Apple Development/ { print $2; exit }')
-codesign --force --sign "${who:--}" "$new/app" 2>/dev/null
+codesign --force --deep --sign "${who:--}" "$new/app" 2>/dev/null # deep: Electron ships its own parts half signed
+codesign --verify --deep "$new/app"
 
 closed
 if [ -e "$app" ]; then
