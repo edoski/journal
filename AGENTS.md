@@ -434,6 +434,9 @@ launchctl load ~/Library/LaunchAgents/com.edo.journal.remind.plist
 ## Security and Safety
 
 - Never commit personal journal content.
+- The owner's course folders and the study apps' own data (`Chiron` and `Learning` in
+  `~/Library/Application Support/`) are live: only read them, and never use them as test data.
+  A change the owner approves is backed up first, then applied and checked, with no preview round.
 - Treat Flow DB as read-mostly; write operations must be intentional and minimal.
 - Finance makes network calls only in `connect` and `fetch`, and drives Chrome only to
   open the bank link and read or close tab addresses; tests use fakes. Never read,
