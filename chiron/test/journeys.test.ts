@@ -736,6 +736,26 @@ test("J10 at its limit, then on another account: sent once, and never on one he 
   );
 });
 
+test("J10 Claude is away at once on an exam line: Return tries again there too", async () => {
+  const said = { change: false, say: "Which of the two dates?" };
+  const x = { day: tue5, events: w.taught(folder), tutor: script(said) };
+  await journey(x, async (app) => {
+    const mac = join(app.home, "user");
+    await app.account("Ada");
+    await click(app, ".scope");
+    await click(app, ".menu button", "Linear Algebra");
+    await click(app, "button.line", "No exam date");
+    await app.page.waitForSelector(".line #ink");
+    fs.writeFileSync(join(mac, ".t3/userdata/settings.json"), '{"providerInst'); // half written
+    await send(app, "8 or 9 feb");
+    await shows(app, "Your answer is saved. Return tries again.", ".line");
+    w.t3(mac, ["Ada"]);
+    await press(app, "Enter");
+    await shows(app, "Which of the two dates?", ".line");
+    await visit(app, "Rank of a matrix");
+  });
+});
+
 test("a run from source never opens his own folder, however its name is written", async () => {
   const his = (home: string) => join(home, "user/Library/Application Support/Chiron");
   const ways: ((home: string) => string)[] = [

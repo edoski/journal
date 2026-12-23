@@ -157,7 +157,7 @@ export function Box({ page, on }: { page: PageId; on?: string }) {
     setTyped(!!w.text.trim());
   }
   const hint = () => (lesson?.canHint ? void chiron.hint(page) : false);
-  useKey("send", () => void send());
+  useKey("send", () => (any || coming ? void send() : false)); // with nothing written, Return is the page's
   useKey("guess", () => void send("guess"));
   useKey("sure", () => void send("sure"));
   const pick = () => (lesson ? file.current!.click() : false);
