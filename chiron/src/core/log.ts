@@ -63,6 +63,7 @@ export interface Bodies {
     text: string;
     photos?: string[];
     sure?: "guess" | "sure";
+    asks?: true | "how"; // he only asks, or has it shown to him: it is no try, whatever question is open
     on?: string;
     helped?: boolean;
     about?: string;

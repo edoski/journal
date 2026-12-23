@@ -9,8 +9,8 @@ it is the Claude Code already signed in.
 
 ## A course from a folder
 
-He drops the course's folder on the window, or picks "New course from a folder…" in the list of courses. Claude reads
-every file once, scans too, and the app makes the topics, their order, their pages and the possible exam dates; a date
+He drops the course's folder on the window, or picks it with the + beside Courses in the sidebar. Claude reads every
+file once, scans too, and the app makes the topics, their order, their pages and the possible exam dates; a date
 found in a file stays a maybe until he confirms it. Home counts the files, and he can study or quit meanwhile: the next
 start goes on where it stopped, and only the × beside the count ends it. It reads PDFs, web pages, notebooks, Markdown,
 LaTeX and plain text, up to 80 files and 3,000 pages, one folder at a time, and names once what it could not read.
@@ -21,13 +21,20 @@ nothing he has. A folder that has moved is known by its files, once he drops it 
 
 ## Telling it what changed
 
-There is no form for a course. He types what changed: on Home, on the exam line under a course's title, or in a lesson.
+There is no form for a course. He types what changed: on Home, in the box of the course's own page, or in a lesson.
 "The exam is on the 12th, or maybe the 26th", "drop determinants", "merge the two on rank", "undo that", "I passed". The
 line he reads back is the app's, written from what was saved and never from what the tutor says. A topic he has answered
 can be left out or merged, never deleted.
 
 Reviews always come first, then one new topic a day from each course. An exam date adds the new topics it still needs,
 and one last look at each topic in the week before. Until he confirms a date it is shown as a maybe.
+
+## Answering
+
+The box in a lesson answers the question above it. How sure he is goes with the answer, when he says: a guess that is
+right comes back sooner, and a miss he was sure of is told to him. He can turn the box from Answer to Ask: then nothing
+he sends is marked, and the question stays open. Hint gives one step, Show me how gives the whole way, and either one
+means that the answer after it had help. Every button has a key, and ⌘/ lists them all.
 
 ## His record
 
@@ -93,15 +100,15 @@ every lecture's topics are there with their pages, and no date is confirmed.
 
 They live in `src/window/styles.css`. Text is SF Pro, size/line in pixels.
 
-| What               | Size       |     | Colour            | Value                |
-| ------------------ | ---------- | --- | ----------------- | -------------------- |
-| Lesson text        | 17/28      |     | Page              | `#16171a`            |
-| Answer box         | 16/26      |     | Sidebar           | `#101113`            |
-| Title              | 22/28      |     | Answer box        | `#1e2024`            |
-| Sidebar, top bar   | 13/18      |     | Text              | `#eceef2`            |
-| Side numbers, keys | 12/16      |     | Quiet, faint text | `#a2a7b1`, `#858b96` |
-| Text column        | 672 wide   |     | Here, links       | `#bccffc`, `#8fb0ff` |
-| Spacing            | steps of 4 |     | Missed            | `#e8b45a`            |
+| What               | Size         |     | Colour            | Value                |
+| ------------------ | ------------ | --- | ----------------- | -------------------- |
+| Lesson text        | 17/28        |     | Page              | `#16171a`            |
+| Answer box         | 16/26        |     | Sidebar           | `#101113`            |
+| Home, course title | 30/38, 26/32 |     | Answer box        | `#1e2024`            |
+| Sidebar, top bar   | 13/18        |     | Text              | `#eceef2`            |
+| Side numbers, keys | 12/16        |     | Quiet, faint text | `#a2a7b1`, `#858b96` |
+| Text column        | 672 wide     |     | Here, links       | `#a9c2fb`, `#8fb0ff` |
+| Spacing            | steps of 4   |     | Missed            | `#e8b45a`            |
 
 ## Origin and licence
 

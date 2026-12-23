@@ -63,6 +63,7 @@ export function badMarks(marks: readonly Mark[], to: readonly string[], rows: re
     if (m.again && !marked.has(m.of)) return [`marks: ${m.of} has no earlier mark to change`];
     if (!m.again && !to.includes(m.of))
       return [`marks: ${m.of} is not new. To change its mark, say why in \`again\``];
+    if (his.body.asks) return [`marks: ${m.of} only asks, so it is no try: leave it out`];
     if (!ask) return [`marks: no question was open when he wrote ${m.of}, so leave it out`];
     return m.results
       .filter((r) => !ask.topics.includes(r.topic))

@@ -6,15 +6,18 @@ import { attach } from "./box.tsx";
 import { Course } from "./course.tsx";
 import { Find } from "./find.tsx";
 import { Home } from "./home.tsx";
-import { Icon } from "./icons.tsx";
-import { listen } from "./keys.ts";
+import { Icon, Press } from "./icons.tsx";
+import { KEY, listen } from "./keys.ts";
 import { Lesson } from "./lesson.tsx";
 import { Prose } from "./prose.tsx";
+import { Sheet } from "./sheet.tsx";
 import { Side } from "./side.tsx";
 import { courseOf, fold, folder, go, set, start, useStore } from "./store.ts";
+import { Tip } from "./tip.tsx";
 
 const home = () => go("home");
-const find = () => set({ finding: true });
+const find = () => set({ showing: "find" });
+const keys = () => set({ showing: "keys" });
 
 declare module "react" {
   interface CSSProperties {
@@ -23,7 +26,7 @@ declare module "react" {
 }
 
 function App() {
-  const { page, course, topic, visit, side, folded, finding } = useStore();
+  const { page, course, topic, visit, side, folded, showing } = useStore();
   return (
     <div className="shell" style={{ "--side": `${folded ? 0 : side}px` }}>
       {page ? (
@@ -40,7 +43,7 @@ function App() {
             <button type="button" onClick={() => go(courseOf(page.page), page.page)}>
               {page.course}
             </button>
-            <i>/</i>
+            <Icon of="chev" size={12} />
             <b>
               <Prose md={page.title} inline />
             </b>
@@ -48,24 +51,19 @@ function App() {
         )}
       </header>
       <Side />
-      <button
-        type="button"
-        className="fold"
-        aria-label="Sidebar"
-        title="Sidebar  ⌘B"
-        onClick={fold}
-      >
+      <Press className="fold" tip="Sidebar" keys={KEY.fold} onClick={fold}>
         <Icon of="fold" />
-      </button>
-      {finding && <Find />}
+      </Press>
+      {showing === "find" ? <Find /> : showing && <Sheet />}
+      <Tip />
     </div>
   );
 }
 
 await start();
 createRoot(document.getElementById("app")!).render(<App />);
-listen({ find, new: home, fold, leave: home });
-window.chiron.onMenu((item) => ({ find, new: home, fold })[item]());
+listen({ find, new: home, fold, keys, leave: home });
+window.chiron.onMenu((item) => ({ find, new: home, fold, keys })[item]());
 for (const type of ["dragover", "drop"] as const)
   addEventListener(type, (e) => {
     const { files, types } = e.dataTransfer!;

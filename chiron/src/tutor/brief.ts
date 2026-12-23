@@ -32,14 +32,15 @@ function line(e: Event, rows: readonly Event[]): string {
   if (e.kind === "start") return `[${short(e.id)}] he opened this topic`;
   if (e.kind === "hint") return `[${short(e.id)}] he pressed Hint`;
   if (e.kind === "said") {
-    const { sure, about } = e.body;
+    const { sure, asks, about } = e.body;
+    const how = asks === true ? " (only asks)" : sure ? ` (${sure})` : "";
     const mean = rows.find(
       (r): r is Replied => r.kind === "reply" && (r.id === about || r.body.to.includes(about!)),
     );
     const on = mean
       ? `about this exchange: ${exchange(mean, rows).join("\n")}`
       : about && !e.page && `he wrote it on the line “${about}”`;
-    return `[${short(e.id)}] him${sure ? ` (${sure})` : ""}: ${wrote(e)}${on ? `\n  (${on})` : ""}`;
+    return `[${short(e.id)}] him${how}: ${wrote(e)}${on ? `\n  (${on})` : ""}`;
   }
   if (e.kind === "cut") return `you began: "${e.body.say}" and were cut off there`;
   if (e.kind !== "reply") return "";

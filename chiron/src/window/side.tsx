@@ -1,155 +1,176 @@
-// The sidebar, by T3 Code's rule: a page is in exactly one place. What needs him today is the list;
-// the rest waits in a folded shelf and comes back by itself.
+// The sidebar, by T3 Code's rule: a topic is in one list. What needs him today comes first, then his courses;
+// the rest waits below and comes back by itself.
 import { type ReactNode, useState } from "react";
-import type { PageId, Row } from "../api.ts";
-import { Icon } from "./icons.tsx";
-import { useKey } from "./keys.ts";
+import type { Row } from "../api.ts";
+import { Icon, Press, type Sign } from "./icons.tsx";
+import { KEY, useKey } from "./keys.ts";
 import { Prose } from "./prose.tsx";
+import { Status, Tile } from "./row.tsx";
 import { courseOf, folder, go, set, useStore } from "./store.ts";
 
-export function Side() {
-  const { today, held, page, course, scope, sel, writing, folded, finding } = useStore();
-  const [shelves, setShelves] = useState<string[]>([]);
-  const named = (id: string) => today.courses.find((c) => c.id === id);
-  const tile = (id: string) => <i className="mo">{named(id)?.tile}</i>;
-  const inScope = (x: { page: PageId }) => !scope || courseOf(x.page) === scope;
-  const here = page?.page;
-  const list = held.filter(inScope);
-  const waiting = today.waiting.filter((x) => inScope(x) && !held.some((r) => r.page === x.page));
+interface Line {
+  sign: Sign;
+  name: string;
+  keys: string;
+  on?: boolean;
+  click: () => unknown;
+}
+const Line = ({ sign, name, keys, on, click }: Line) => (
+  <button type="button" className={`ln1${on ? " on" : ""}`} onClick={click}>
+    <Icon of={sign} />
+    <span>{name}</span>
+    <kbd>{keys}</kbd>
+  </button>
+);
 
-  const status = ({ page, reason }: Row) => {
-    const row = today.rows.find((r) => r.page === page);
-    if (!row) {
-      const back = today.waiting.find((x) => x.page === page)?.back;
-      return back ? `Back ${back}` : reason;
-    }
-    if (page === here) return; // he is looking at it
-    return row.live ? <i className="sd" /> : row.reason;
-  };
-  const shelf = (name: string, rows: ReactNode[]) => {
-    const on = shelves.includes(name);
-    if (!rows.length) return;
+export function Side() {
+  const { today, held, page, course, writing } = useStore();
+  const [shut, setShut] = useState<string[]>(JSON.parse(localStorage.getItem("shut") ?? "[]"));
+  const here = page?.page ?? course?.page;
+  const waiting = today.waiting.filter((x) => !held.some((r) => r.page === x.page));
+
+  const status = (row: Row) => {
+    const now = today.rows.find((r) => r.page === row.page);
+    if (now) return <Status of={now} />;
+    // Done since he came in: it stays in its place until he goes on.
+    const back = today.waiting.find((x) => x.page === row.page)?.back;
+    if (!back) return <Status of={row} />;
     return (
-      <>
-        <button
-          type="button"
-          className={`sh${on ? " open" : ""}`}
-          onClick={() => setShelves(on ? shelves.filter((x) => x !== name) : [...shelves, name])}
-        >
-          <Icon of="chev" size={12} />
-          <span>{name}</span>
-          <em>{rows.length}</em>
-        </button>
-        {on && rows}
-      </>
+      <em>
+        <Icon of="right" size={14} />
+        Back {back}
+      </em>
     );
   };
-  const pick = (id?: string) => {
-    // Else the menu, as it closes, hands its focus to the button behind it, and the next Return opens it again.
-    document.querySelector<HTMLElement>(".menu :focus")?.blur();
-    set({ scope: id });
-    if (id || course) go(id ?? "home");
+  const section = (name: string, count: number, rows: ReactNode[], more?: ReactNode) => {
+    const open = !shut.includes(name);
+    const fold = () => {
+      const now = open ? [...shut, name] : shut.filter((x) => x !== name);
+      localStorage.setItem("shut", JSON.stringify(now));
+      setShut(now);
+    };
+    return (
+      <section>
+        <header>
+          <button type="button" className="sh" aria-expanded={open} onClick={fold}>
+            <span>{name}</span>
+            {!open && count > 0 && <span>{count}</span>}
+            <Icon of="chev" size={12} />
+          </button>
+          {more}
+        </header>
+        {open && rows}
+      </section>
+    );
   };
-
-  useKey("row", (n) => list[n - 1] && go(list[n - 1]!.page));
+  useKey("row", (n) => held[n - 1] && go(held[n - 1]!.page));
 
   return (
-    <aside className={writing && here ? "soft" : ""}>
+    <aside className={writing && page ? "soft" : ""}>
       <div className="sin">
         <div className="lights" />
-        <div className="stop">
-          <button type="button" className="ss" onClick={() => set({ finding: true })}>
-            <Icon of="find" />
-            <span>Search</span>
-            <kbd>⌘K</kbd>
-          </button>
-          <button
-            type="button"
-            className={`snew${page || course ? "" : " on"}`}
-            title="New  ⌘N"
-            onClick={() => go("home")}
-          >
-            <Icon of="pen" />
-          </button>
-        </div>
-        <button type="button" className="scope" popoverTarget="menu">
-          {scope && tile(scope)}
-          <span>{scope ? named(scope)?.title : "All courses"}</span>
-          <Icon of="chev" size={12} />
-        </button>
-        {/* In the browser's own layer, above all: a click anywhere closes it, and so does Escape. */}
-        <div className="menu" popover="auto" id="menu" hidden={folded || finding}>
-          <button type="button" popoverTarget="menu" onClick={() => pick()}>
-            All courses
-          </button>
-          {today.courses.map(
-            (c) =>
-              !c.finished && (
-                <button type="button" popoverTarget="menu" key={c.id} onClick={() => pick(c.id)}>
-                  {tile(c.id)}
-                  <span>{c.title}</span>
-                  <em>{c.exam}</em>
-                </button>
-              ),
-          )}
-          <button type="button" popoverTarget="menu" onClick={() => folder()}>
-            New course from a folder…
-          </button>
-        </div>
+        <Line sign="home" name="Home" keys={KEY.new} on={!here} click={() => go("home")} />
+        <Line sign="find" name="Search" keys={KEY.find} click={() => set({ showing: "find" })} />
         <div className="sscroll">
-          {list.map((r, i) => {
-            const aim = !page && !course && i === sel;
-            return (
+          {(held.length > 0 || today.courses.length > 0) &&
+            section(
+              "Today",
+              held.length,
+              held.length
+                ? held.map((r, i) => {
+                    return (
+                      <button
+                        type="button"
+                        key={r.page}
+                        className={`sr${r.page === here ? " on" : ""}`}
+                        data-tip={`${r.title} · ${r.course}`}
+                        data-cut
+                        onClick={() => go(r.page)}
+                      >
+                        <b>
+                          <Prose md={r.title} inline />
+                        </b>
+                        <span>
+                          <span>{r.course}</span>
+                          {status(r)}
+                          {i < 9 && <kbd>⌘{i + 1}</kbd>}
+                        </span>
+                      </button>
+                    );
+                  })
+                : [
+                    <div className="snone" key="">
+                      <Icon of="right" size={14} />
+                      Done for today
+                    </div>,
+                  ],
+            )}
+          {section(
+            "Courses",
+            today.courses.length,
+            today.courses.map((c) => (
               <button
                 type="button"
-                key={r.page}
-                className={`sr${r.page === here ? " on" : aim ? " aim" : ""}`}
-                onClick={() => go(r.page)}
+                key={c.id}
+                className={`sc${c.id === here ? " on" : ""}${c.finished ? " past" : ""}`}
+                data-tip={c.title}
+                data-cut
+                onClick={() => go(c.id)}
               >
+                <Tile of={c} />
                 <span>
-                  {tile(courseOf(r.page))}
-                  <span>{r.course}</span>
-                  <em>{status(r)}</em>
-                  {i < 9 && <kbd>⌘{i + 1}</kbd>}
+                  <b>{c.title}</b>
+                  <span>
+                    <span>{c.count}</span>
+                    {c.finished ? (
+                      <em>
+                        <Icon of="right" size={14} />
+                        Passed
+                      </em>
+                    ) : (
+                      c.exam && (
+                        <em>
+                          <Icon of="exam" size={14} />
+                          {c.exam}
+                        </em>
+                      )
+                    )}
+                  </span>
                 </span>
-                <b>
-                  <Prose md={r.title} inline />
-                </b>
-              </button>
-            );
-          })}
-          {!list.length && !!today.courses.length && <div className="snone">Done for today</div>}
-          <div className="sgap" />
-          {shelf(
-            "Coming back",
-            waiting.map((x) => (
-              <button
-                type="button"
-                key={x.page}
-                className={`sk${x.page === here ? " on" : ""}`}
-                onClick={() => go(x.page)}
-              >
-                {tile(courseOf(x.page))}
-                <span>
-                  <Prose md={x.title} inline />
-                </span>
-                <em>{x.back}</em>
               </button>
             )),
+            <Press tip="New course from a folder" className="plus" onClick={() => folder()}>
+              <Icon of="plus" size={14} />
+            </Press>,
           )}
-          {!scope &&
-            shelf(
-              "Finished",
-              today.courses
-                .filter((c) => c.finished)
-                .map(({ id, title }) => (
-                  <button type="button" key={id} className="sk" onClick={() => pick(id)}>
-                    {tile(id)}
-                    <span>{title}</span>
-                  </button>
-                )),
+          {!!waiting.length &&
+            section(
+              "Coming back",
+              waiting.length,
+              waiting.map((x) => (
+                <button
+                  type="button"
+                  key={x.page}
+                  className={`sk${x.page === here ? " on" : ""}`}
+                  data-tip={`${x.title} · ${today.courses.find((c) => c.id === courseOf(x.page))?.title}`}
+                  onClick={() => go(x.page)}
+                >
+                  <span>
+                    <Prose md={x.title} inline />
+                  </span>
+                  <em>{x.back}</em>
+                </button>
+              )),
             )}
         </div>
+        <footer>
+          <Line
+            sign="keys"
+            name="Keyboard shortcuts"
+            keys={KEY.keys}
+            click={() => set({ showing: "keys" })}
+          />
+        </footer>
       </div>
       <div
         className="grip"

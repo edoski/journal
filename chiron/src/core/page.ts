@@ -89,6 +89,10 @@ export function page(rows: readonly Event[]): Page {
     if (e.kind === "said") {
       on.set(e.id, e.body.on);
       unfold(e.body.on);
+      if (e.body.asks === "how") {
+        help();
+        if (open) open.tried = undefined; // the fresh one after it had help too, whatever he tried before
+      }
     } else if (e.kind === "hint") {
       presses.add(e.id);
       unfold(e.body.on);
@@ -159,7 +163,9 @@ export function marked(events: readonly Event[]): Attempt[] {
         const own = new Set(e.body.marks!.map((x) => x.of));
         const parts = e.body.to
           .map((id) => said.get(id))
-          .filter((x) => x && x.body.on === s.body.on && (x === s || !own.has(x.id)));
+          .filter(
+            (x) => x && x.body.on === s.body.on && (x === s || !(own.has(x.id) || x.body.asks)),
+          );
         out.set(m.of, {
           id: m.of,
           course: e.course,

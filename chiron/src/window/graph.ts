@@ -19,7 +19,7 @@ function depths(ts: Topic[]) {
 /** One arc: layers top to bottom, each topic under what it rests on. `at` is its top middle. */
 export function arcLayout(ts: Topic[], width: number, height: number) {
   const deep = depths(ts);
-  const most = Math.max(2, Math.floor(width / 168));
+  const most = clamp(1, Math.floor(width / 165), 3);
   const layers = Map.groupBy(ts, (t) => deep.get(t.page)!);
   const lines = [...layers]
     .sort(([a], [b]) => a - b)
@@ -29,7 +29,7 @@ export function arcLayout(ts: Topic[], width: number, height: number) {
       ),
     );
   const step = Math.min(256, width / Math.max(1, ...lines.map((l) => l.length)));
-  const pitch = clamp(112, (height - 200) / lines.length, 144);
+  const pitch = clamp(124, (height - 440) / lines.length, 140);
   const at: Places = new Map();
   const pull = (t: Topic) => {
     const above = t.needs.flatMap((n) => at.get(n)?.x ?? []);
@@ -41,12 +41,12 @@ export function arcLayout(ts: Topic[], width: number, height: number) {
       at.set(t.page, { x: width / 2 + (i - (line.length - 1) / 2) * step, y: y * pitch });
     });
   });
-  return { at, wide: Math.min(216, step - 24), height: lines.length * pitch - 30 };
+  return { at, wide: Math.min(232, step - 16), height: lines.length * pitch - 30 };
 }
 
 /** The height of one arc's line in the list beside the graph. */
 export const lineHeight = (arcs: number, height: number) =>
-  Math.round(clamp(34, (height - 230) / (arcs + 1), 50));
+  Math.round(clamp(40, (height - 400) / (arcs + 1), 44));
 
 /** The whole course: a line per arc, level with its name; left to right is how much each topic
  *  rests on. Topics too many for their place stack, and that arc's line grows with them. */
