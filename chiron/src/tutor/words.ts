@@ -32,35 +32,9 @@ export function repair(text: string): string {
   });
 }
 
-interface Half {
-  change?: boolean;
-  marks?: Mark[];
-  say?: string;
-  hint?: true;
-  ask?: Partial<Ask>;
-}
-/** The reply so far, or nothing when it stops between two values. `inside`: its last text is unfinished. */
-function sofar(json: string): { reply: Half; inside: boolean } | undefined {
-  let close = "";
-  let inside = false;
-  let end = json.length;
-  for (let i = 0; i < json.length; i++) {
-    const c = json[i]!;
-    if (inside && c === "\\") {
-      const size = json[i + 1] === "u" ? 6 : 2;
-      if (i + size > json.length) end = i;
-      i += size - 1;
-    } else if (c === '"') inside = !inside;
-    else if (inside) continue;
-    else if (c === "{" || c === "[") close = (c === "{" ? "}" : "]") + close;
-    else if (c === "}" || c === "]") close = close.slice(1);
-  }
-  try {
-    return { reply: JSON.parse(json.slice(0, end) + (inside ? '"' : "") + close), inside };
-  } catch {
-    return undefined;
-  }
-}
+/** Every text with its maths repaired, but for `at`: his own characters stay as he wrote them. */
+const texts = (key: string, v: unknown) => (typeof v === "string" && key !== "at" ? repair(v) : v);
+export const mended = <T>(x: T): T => JSON.parse(JSON.stringify(x), texts);
 
 /** Whole sentences only, and never half a formula. */
 export function sentences(text: string): string {
@@ -81,21 +55,28 @@ export interface Shown {
   hint?: true;
   ask?: Ask; // its answer is always empty
 }
-/** What he may see of it. `next` and every answer stay here. */
+const HALF = "\uE000"; // ends a text that is still being written
+/** What he may see of a reply so far; nothing when it stops between two values. `next` and every answer stay here. */
 export function shown(json: string): Shown | undefined {
-  const half = sofar(json);
-  if (!half) return undefined;
-  const { change, marks, say, hint, ask } = half.reply;
-  const last = Object.keys(half.reply).at(-1);
-  const part = (text = "", unfinished: boolean) =>
-    unfinished ? sentences(repair(text)) : repair(text);
-  const asking = last === "ask" && half.inside && Object.keys(ask!).at(-1) === "text";
-  const question = part(ask?.text, asking);
+  let close = "";
+  let inside = false;
+  for (const [c] of json.matchAll(/\\.|["{}[\]]/gs))
+    if (c === '"') inside = !inside;
+    else if (!inside) close = c === "{" ? `}${close}` : c === "[" ? `]${close}` : close.slice(1);
+  let half: Partial<Omit<Shown, "ask">> & { ask?: Partial<Ask> };
+  try {
+    half = JSON.parse(json + (inside ? `${HALF}"` : "") + close, (key, v) =>
+      typeof v === "string" && v.endsWith(HALF) ? sentences(repair(v.slice(0, -1))) : texts(key, v),
+    );
+  } catch {
+    return undefined;
+  }
+  const { change, marks, say = "", hint, ask } = half;
   return {
-    marks: last === "marks" ? [] : (marks ?? []),
-    say: part(say, last === "say" && half.inside),
+    marks: Object.keys(half).at(-1) === "marks" ? [] : (marks ?? []), // Claude may send null for none
+    say,
     ...(change && { change }),
     ...(hint && { hint }),
-    ...(question && { ask: { topics: ask!.topics ?? [], text: question, answer: "" } }),
+    ...(ask?.text && { ask: { topics: ask.topics ?? [], text: ask.text, answer: "" } }),
   };
 }

@@ -1,7 +1,7 @@
-// `reply`, which ends every turn, and what may be said in it. Field order matters: `change` and marks before the words, whether it is a hint before a new question, `next` after everything he sees.
+// `reply`, which ends every turn, and what may be said in it. Field order matters: `change` and marks before the
+// words, whether it is a hint before a new question, `next` after everything he sees.
 import { z } from "zod";
 import type { Ask, Event, Mark } from "../core/log.ts";
-import { repair } from "./words.ts";
 
 const result = z.enum(["right", "partial", "wrong"]);
 const question = { topics: z.array(z.string()).min(1), text: z.string(), answer: z.string() };
@@ -43,27 +43,6 @@ export const reply = {
   forget: z.array(z.string()).optional().describe("ids of answers he asked you not to count"),
 };
 export type Reply = Omit<z.infer<z.ZodObject<typeof reply>>, "change">;
-
-/** As it is shown and saved: maths repaired, and nothing underlined that he did not write. */
-export function clean(r: Reply, rows: readonly Event[]): Reply {
-  const his = new Map(rows.flatMap((e) => (e.kind === "said" ? [[e.id, e.body.text]] : [])));
-  const ask = <Q extends Pick<Ask, "text" | "answer">>(q: Q): Q => ({
-    ...q,
-    text: repair(q.text),
-    answer: repair(q.answer),
-  });
-  return {
-    ...r,
-    marks: r.marks.map(({ at, ...m }) => ({
-      ...m,
-      note: repair(m.note),
-      ...(at && his.get(m.of)?.includes(at) && { at }),
-    })),
-    say: repair(r.say),
-    ...(r.ask && { ask: ask(r.ask) }),
-    ...(r.next && { next: ask(r.next) }),
-  };
-}
 
 /** Why these marks cannot be saved. `to`: the messages this turn answers. */
 export function badMarks(marks: readonly Mark[], to: readonly string[], rows: readonly Event[]) {

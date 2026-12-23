@@ -19,7 +19,7 @@ import {
 import type { Chiron, PageId } from "./api.ts";
 import { draftOf, movedOf, openRecord, photosOf, today } from "./core/log.ts";
 import { page as meaning, pageOf, part, place } from "./core/page.ts";
-import { read, reveal, today as todays, wants } from "./core/review.ts";
+import { read, reveal, wants } from "./core/review.ts";
 import { courseView, find, notice, pageView, todayView } from "./core/views.ts";
 import { addPhoto, photoFile } from "./photos.ts";
 import { accounts, DEFAULT } from "./tutor/claude.ts";
@@ -29,7 +29,8 @@ import { createTutor } from "./tutor/tutor.ts";
 const his = join(app.getPath("appData"), "Chiron");
 const env = app.isPackaged ? {} : process.env;
 const home = app.isPackaged ? his : resolve(env.CHIRON_HOME ?? his);
-const real = (path: string) => (existsSync(path) ? realpathSync.native(path) : path).toLowerCase(); // as the Mac's disk compares names
+/** As the Mac's disk compares names. */
+const real = (path: string) => (existsSync(path) ? realpathSync.native(path) : path).toLowerCase();
 if (!app.isPackaged && real(home).startsWith(real(his))) {
   console.error("Set CHIRON_HOME: a run from source never opens his own record.");
   process.exit(1); // at once: app.exit would first let Electron make its folder there
@@ -67,17 +68,16 @@ function run() {
       new Notification({ title: "Chiron", body }).on("click", show).show();
     },
   });
-  const tutor = createTutor({ ...own, words: (w) => tell("words", w), more: reader.more });
-  const photos = (page: PageId): string[] => JSON.parse(record.kept(photosOf(page)) ?? "[]");
+  const tutor = createTutor({ ...own, more: reader.more });
+  const photos = (page: PageId) => record.draft(page).photos;
   const keepPhotos = (page: PageId, ids: string[]) => {
     record.keep(photosOf(page), ids.length ? JSON.stringify(ids) : null);
     changed();
   };
   const now = () => ({
-    drafts: (page: PageId) => record.kept(draftOf(page)),
-    photos,
-    moved: (page: PageId) => record.kept(movedOf(page)),
+    draft: record.draft,
     busy: tutor.busy(),
+    words: tutor.words,
     trouble: tutor.trouble,
     notice: (!record.damaged && reader.notice()) || notice(record),
   });
@@ -87,34 +87,33 @@ function run() {
     day: day(),
     ...place(page),
   });
-  /** The page as he sees it: the question in front of him, and whether the tutor should begin. */
-  const see = (page: PageId) => {
-    const all = read(record.events(), day());
-    const rows = todays(all, day());
-    const item = all.all.find((x) => x.key === page);
-    return { open: item && reveal(item, rows), begin: !!item && wants(item, rows) };
+  const known = () => read(record.events(), day());
+  const topic = (page: PageId) => known().all.find((x) => x.key === page);
+  /** The question in front of him. */
+  const question = (page: PageId) => {
+    const x = topic(page);
+    return x && reveal(x);
   };
   /** The question he is answering. One he can already read counts, though its reply is not saved yet. */
   const asking = (page: PageId) => {
-    const { open } = see(page);
-    const now = tutor.seen(page);
-    if (!now) return open;
-    if (!now.body.ask) return open && { ...open, helped: true }; // he has read words about this one
-    const { rows } = read(record.events(), day());
-    return meaning([...rows.filter((e) => pageOf(e) === page), now]).open;
+    const open = question(page);
+    const reply = tutor.seen(page);
+    if (!reply) return open;
+    if (!reply.body.ask) return open && { ...open, helped: true }; // he has read words about this one
+    return meaning([...known().page(page).rows, reply]).open;
   };
   /** Where a page is now: a change typed on Home may have merged its topic into another under him. */
   const here = (id: PageId) => {
     const { course, page } = place(id);
-    return pageOf({ course, page: part(read(record.events(), day()).maps.get(course), page) });
+    return pageOf({ course, page: part(known().maps.get(course), page) });
   };
-  const run = (page: PageId) => {
+  const begin = (page: PageId) => {
     tutor.start(here(page));
     changed();
   };
 
   let first = true;
-  const calls: Omit<Chiron, "folder" | "onChanged" | "onWords" | "onMenu"> = {
+  const calls: Omit<Chiron, "folder" | "onChanged" | "onMenu"> = {
     async today() {
       return todayView(record.events(), day(), now());
     },
@@ -124,12 +123,13 @@ function run() {
     async open(asked) {
       if (record.damaged) return;
       const page = here(asked);
-      if (see(page).begin) record.add({ ...event(page), kind: "start", body: {} });
+      const x = topic(page);
+      if (x && wants(x)) record.add({ ...event(page), kind: "start", body: {} });
       tutor.warm(page);
-      const next = first && todayView(record.events(), day(), now()).rows[0]?.page;
+      const next = first && known().today[0]?.key;
       if (next) tutor.warm(next); // the window opens Home once Today is on screen
       first = false;
-      run(page);
+      begin(page);
     },
     async say(id, page, text, how = {}) {
       const open = asking(page);
@@ -138,16 +138,16 @@ function run() {
       const own = { on: open?.id, helped: open?.helped };
       const body = { text, ...how, ...own, ...(sent.length && { photos: sent }) };
       record.add({ ...event(page, id), kind: "said", body });
-      run(page);
+      begin(page);
     },
     async hint(page) {
-      const { open } = see(page);
+      const open = question(page);
       if (!open || tutor.busy().has(page)) return;
       record.add({ ...event(page), kind: "hint", body: { on: open.id } });
-      run(page);
+      begin(page);
     },
     stop: (page) => tutor.stop(page),
-    retry: async (page) => run(page),
+    retry: async (page) => begin(page),
     draft(page, text, took) {
       if (here(page) !== page) return; // what he wrote there has moved
       record.keep(draftOf(page), text || null);

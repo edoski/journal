@@ -2,6 +2,7 @@
 import "katex/dist/katex.min.css";
 import "./styles.css";
 import { createRoot } from "react-dom/client";
+import { attach } from "./box.tsx";
 import { Course } from "./course.tsx";
 import { Find } from "./find.tsx";
 import { Home } from "./home.tsx";
@@ -10,9 +11,9 @@ import { listen } from "./keys.ts";
 import { Lesson } from "./lesson.tsx";
 import { Prose } from "./prose.tsx";
 import { Side } from "./side.tsx";
-import { fold, go, set, start, useStore } from "./store.ts";
+import { courseOf, fold, folder, go, set, start, useStore } from "./store.ts";
 
-const home = () => go({ at: "home" });
+const home = () => go("home");
 const find = () => set({ finding: true });
 
 declare module "react" {
@@ -22,22 +23,22 @@ declare module "react" {
 }
 
 function App() {
-  const { screen, visit, side, folded, finding } = useStore((s) => s);
-  const page = screen.at === "page" ? screen.page : undefined;
+  const { page, course, topic, visit, side, folded, finding } = useStore();
   return (
     <div className="shell" style={{ "--side": `${folded ? 0 : side}px` }}>
-      {screen.at === "home" && <Home />}
-      {screen.at === "course" && <Course key={visit} {...screen} />}
-      {page && <Lesson key={page.page} page={page} />}
+      {page ? (
+        <Lesson key={page.page} page={page} />
+      ) : course ? (
+        <Course key={visit} course={course} topic={topic} />
+      ) : (
+        <Home />
+      )}
       <div className="topfade" />
       <header className="bar">
         {page && (
           <>
-            <button
-              type="button"
-              onClick={() => go({ at: "course", course: page.course.id, topic: page.page })}
-            >
-              {page.course.title}
+            <button type="button" onClick={() => go(courseOf(page.page), page.page)}>
+              {page.course}
             </button>
             <i>/</i>
             <b>
@@ -65,3 +66,10 @@ await start();
 createRoot(document.getElementById("app")!).render(<App />);
 listen({ find, new: home, fold, leave: home });
 window.chiron.onMenu((item) => ({ find, new: home, fold })[item]());
+for (const type of ["dragover", "drop"] as const)
+  addEventListener(type, (e) => {
+    const { files, types } = e.dataTransfer!;
+    if (!types.includes("Files")) return;
+    e.preventDefault();
+    if (type === "drop") attach(files) || folder(...files); // in a lesson the box takes them, as photos
+  });

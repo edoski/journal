@@ -7,7 +7,7 @@ import { after, test } from "node:test";
 import { apply, check, type Patch, told } from "../src/core/course.ts";
 import { type Course, type Event, openRecord } from "../src/core/log.ts";
 import { attempts, page } from "../src/core/page.ts";
-import { days, onward, plus, read, reveal, standing, today } from "../src/core/review.ts";
+import { days, onward, plus, read, reveal, standing } from "../src/core/review.ts";
 import { courseView, find, notice, pageView, todayView } from "../src/core/views.ts";
 
 /** Day 1 is 1 January 2027; day 40 is in February. */
@@ -67,11 +67,10 @@ function world(
   put(4, "course", { map });
   const st = () =>
     standing(ev.find((e) => e.kind === "reply" && e.body.taught)?.day, attempts(ev), "rank");
-  const rows = (d: number) => {
-    const r = read(ev, d2(d));
-    return today(r, d2(d));
-  };
   const plan = (d: number) => read(ev, d2(d));
+  const rows = (d: number) =>
+    plan(d).today.map(({ course, topic, why }) => ({ course, topic, why: why! }));
+  const offers = (d: number) => rows(d).map((r) => r.topic);
   /** As the tutor's tool does it. What he then reads comes back. */
   const change = (d: number | string, p: Partial<Patch>, id = "la") => {
     const day = typeof d === "string" ? d : d2(d);
@@ -81,7 +80,8 @@ function world(
     ev.at(-1)!.day = day;
     return told(before, map);
   };
-  return { ev, put, now, Q, ask, say, mark, st, rows, plan, change, all: () => attempts(ev) };
+  const all = () => attempts(ev);
+  return { ev, put, now, Q, ask, say, mark, st, rows, offers, plan, change, all };
 }
 const taught = (w = world(), t = "rank", d = 4) => {
   w.ask(d, w.Q("Guess?", { predict: true }, t), {}, t);
@@ -209,6 +209,16 @@ test("a forgotten answer never returns", () => {
   w.mark(5, a, "right", {}, { again: "x" });
   assert.equal(w.all().length, 1);
 });
+test("Today still opens once the only answer behind a review is forgotten", () => {
+  const w = world();
+  w.ask(4);
+  const a = w.say(4, "1");
+  w.mark(4, a, "right", { done: true });
+  const reason = () => todayView(w.ev, d2(5), calm).rows[0]!.reason;
+  assert.equal(reason(), "Due today");
+  w.put(5, "reply", { to: [], say: "", forget: [a] });
+  assert.equal(reason(), "Due today");
+});
 test("a side question teaches nothing and closes nothing", () => {
   const w = world();
   w.ask(5);
@@ -219,7 +229,7 @@ test("a side question teaches nothing and closes nothing", () => {
 });
 test("the stored question opens on its day and never before", () => {
   const w = taught();
-  const see = (d: number) => reveal(w.plan(d).items.find((x) => x.topic === "rank")!, w.rows(d));
+  const see = (d: number) => reveal(w.plan(d).items.find((x) => x.topic === "rank")!);
   assert.equal(see(4), undefined);
   assert.ok(see(5));
 });
@@ -249,10 +259,7 @@ test("what he writes after a review closed leaves it closed", () => {
     assert.equal(see(w, 5).open, undefined, "nor does the kept question open while that waits");
     w.put(5, "reply", { to: [thanks], say: "See you then." });
     assert.ok(see(w, 5).closed);
-    assert.deepEqual(
-      w.rows(5).map((r) => r.topic),
-      ["systems"],
-    );
+    assert.deepEqual(w.offers(5), ["systems"]);
     const day = w === skipped ? 6 : 8;
     assert.equal(see(w, day).open!.text, "Kept?");
     assert.equal(todayView(w.ev, d2(day), calm).rows[0]!.reason, reason);
@@ -286,17 +293,11 @@ test("a question he only looked at asks nothing of him", () => {
 });
 test("starting a topic adds no other", () => {
   const w = world(Object.fromEntries(["a", "b", "c", "d", "rank"].map((t) => [t, T()])));
-  assert.deepEqual(
-    w.rows(5).map((r) => r.topic),
-    ["a"],
-  );
+  assert.deepEqual(w.offers(5), ["a"]);
   w.ask(5, w.Q("?", { predict: true }, "a"), {}, "a");
   assert.deepEqual(w.rows(5), [{ course: "la", topic: "a", why: "new" }]);
   taught(w, "b", 5); // one more, from the course page
-  assert.deepEqual(
-    w.rows(5).map((r) => r.topic),
-    ["a"],
-  );
+  assert.deepEqual(w.offers(5), ["a"]);
 });
 test("starting the new topics an exam needs today adds no other", () => {
   const four = Object.fromEntries(["a", "b", "c", "d"].map((t) => [t, T()]));
@@ -453,11 +454,7 @@ test("an exam over part of a course never grows by itself, nor one he has passed
   const after = world(undefined, { x });
   after.change(5, { topics: { inverse: { title: "Inverse" } } });
   assert.deepEqual(after.plan(5).maps.get("la")!.sittings, { x });
-  assert.deepEqual(
-    after.rows(5).map((r) => r.topic),
-    ["inverse"],
-    "so it is studied",
-  );
+  assert.deepEqual(after.offers(5), ["inverse"], "so it is studied");
 });
 test("a map that contradicts itself is refused", () => {
   const map = (change: (m: Course) => void) => {
@@ -479,12 +476,11 @@ test("exam day rests only when confirmed; then one question, until he has said h
   const s = (confirmed?: string) => ({
     x: { title: "Exam", options: [d2(14), "2027-02-25"], confirmed, topics: ["systems", "rank"] },
   });
-  const topics = (w: ReturnType<typeof world>, d: number) => w.rows(d).map((r) => r.topic);
   const asks = (w: ReturnType<typeof world>, d: number) => todayView(w.ev, d2(d), calm).asks;
   const sure = taught(world(undefined, s(d2(14))));
   const open = taught(world(undefined, s()));
-  assert.deepEqual([topics(sure, 14), asks(sure, 14)], [["kernel"], undefined]);
-  assert.ok(topics(open, 14).includes("rank"));
+  assert.deepEqual([sure.offers(14), asks(sure, 14)], [["kernel"], undefined]);
+  assert.ok(open.offers(14).includes("rank"));
   assert.equal(asks(sure, 15), "How did the LA exam go?");
   assert.equal(asks(open, 15), "Did you sit the LA exam on 14 January?");
   assert.match(
@@ -499,19 +495,19 @@ test("exam day rests only when confirmed; then one question, until he has said h
     );
     assert.equal(asks(w, 16), undefined);
     assert.equal(w.plan(16).exams.by.get("la/rank"), "2027-02-25");
-    assert.ok(topics(w, 16).includes("rank"));
+    assert.ok(w.offers(16).includes("rank"));
   }
   open.change(16, { exams: { x: { outcome: "passed" } } });
-  assert.deepEqual([topics(open, 17), asks(open, 60)], [["kernel"], undefined], "it never asked");
+  assert.deepEqual([open.offers(17), asks(open, 60)], [["kernel"], undefined], "it never asked");
   assert.equal(todayView(open.ev, d2(17), calm).courses[0]!.finished, undefined);
   open.change(17, { topics: { kernel: { out: "Not examined" } } });
-  assert.deepEqual(topics(open, 17), []);
+  assert.deepEqual(open.offers(17), []);
   const { courses, waiting } = todayView(open.ev, d2(17), calm);
   assert.deepEqual(courses, [{ id: "la", title: "LA", tile: "LA", finished: true }]);
   assert.deepEqual(waiting, []);
   assert.deepEqual(find(open.ev, d2(17), "rank").length, 1, "and he can still look");
   open.change(18, { topics: { svd: { title: "SVD" } } });
-  assert.deepEqual(topics(open, 18), ["svd"], "a topic added since is new");
+  assert.deepEqual(open.offers(18), ["svd"], "a topic added since is new");
 });
 test("sixty days: reviews first, then what the exam still needs, and every promised day kept", () => {
   const ids = Array.from({ length: 24 }, (_, i) => `t${i}`);
@@ -684,8 +680,8 @@ test("an exam is worded as it was saved, everywhere, and never as chosen before 
   );
 });
 const calm = {
-  drafts: () => undefined,
-  photos: () => [],
+  draft: () => ({ draft: "", photos: [], moved: undefined }),
+  words: () => undefined,
   busy: new Map<string, string[]>(),
   trouble: () => undefined,
 };
@@ -703,7 +699,7 @@ test("a page: one turn a reply, the open question last, the hint beside it", () 
   const press = w.put(4, "hint", { on: w.now().open!.id });
   assert.deepEqual(
     [see(w, 4, busy(press)).open!.hinting, see(w, 4, busy(press)).turns.length],
-    [true, 2],
+    ["", 2],
   );
   w.put(4, "reply", { to: [press], say: "Row 2", hint: true });
   assert.equal(see(w, 4).open!.hint, "Row 2");
@@ -740,6 +736,15 @@ test("a page: one turn a reply, the open question last, the hint beside it", () 
   const b = w.say(5, "1");
   w.put(5, "cut", { to: [b], say: "Yes, be" }, "rank", "cut:1");
   assert.equal(see(w, 5).open!.text, "Q1"); // his answer is above what was cut off, so the question is asked again
+  const more = w.say(5, "so 1");
+  const marks = [b, more].map((id) => ({ ...w.all()[0]!, id }));
+  const live = see(w, 5, { ...busy(b, more), words: () => ({ say: "", marks }) });
+  assert.deepEqual(
+    live.turns.slice(-2).map((t) => t.his.map((h) => [h.text, h.mark?.text])),
+    [[["1", undefined]], [["so 1", "Not yet, and you were sure"]]],
+    "a reply on its way marks only the answers it draws",
+  );
+  w.ev.pop();
   w.mark(5, b, "right", { say: "Yes.", ask: w.Q("Q2") });
   const [stopped, landed] = see(w, 5).turns.slice(-2);
   assert.deepEqual(
@@ -755,7 +760,7 @@ test("the page he is on stays open when its topic is left out", () => {
   const w = taught();
   w.change(5, { topics: { rank: { out: "Not on the exam." } } });
   assert.equal(see(w, 5).turns.length, 2);
-  assert.deepEqual([see(w, 5).open, w.rows(5).map((r) => r.topic)], [undefined, ["systems"]]);
+  assert.deepEqual([see(w, 5).open, w.offers(5)], [undefined, ["systems"]]);
   assert.equal(courseView(w.ev, d2(5), "la", calm).topics.length, 2);
   w.change(5, { topics: { kernel: { arc: "Lab" } } });
   assert.deepEqual(courseView(w.ev, d2(5), "la", calm).arcs, ["Maps", "Lab"]);
@@ -797,7 +802,6 @@ test("Today, the course and a closed page say the same thing in short words", ()
     t(4).waiting.map((x) => x.back),
     ["5 Jan", "5 Jan"],
   );
-  assert.equal(t(4).done.length, 2);
   const closed = pageView(w.ev, d2(4), "la/kernel", calm);
   assert.deepEqual(
     [closed.closed, closed.next?.page],

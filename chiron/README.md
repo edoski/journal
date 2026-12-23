@@ -61,7 +61,8 @@ three. `install.sh` keeps the copy it replaces as `Chiron 2.previous`: to go bac
 what the page shows is compared with what the record holds. `test/rules.test.ts` checks the
 dates, exams and changes without a window, over sixty simulated days too. `test/drive.ts` starts the app, hidden, in a
 folder of its own. `test/maps.test.ts` checks what is sent and kept when a folder is read.
-`test/claude.mjs` plays Claude with replies written in the test. `test/world.ts` holds the invented courses.
+`test/claude.mjs` plays Claude with replies written in the test. `test/world.ts` starts it, and holds the invented
+courses.
 `test/speed.test.ts` prints times, and fails only on what a busy Mac cannot change. To see what a test sees, call
 `app.shot("name")` in it.
 

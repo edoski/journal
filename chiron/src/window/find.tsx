@@ -1,7 +1,7 @@
 // ⌘K: topics, courses and words inside pages. The last line asks the tutor instead.
 import { useEffect, useState } from "react";
 import type { Hit } from "../api.ts";
-import { ink, useKey } from "./keys.ts";
+import { caret, useKey } from "./keys.ts";
 import { Prose } from "./prose.tsx";
 import { go, set } from "./store.ts";
 
@@ -9,7 +9,7 @@ export function Find() {
   const [words, setWords] = useState("");
   const [hits, setHits] = useState<Hit[]>([]);
   const [sel, setSel] = useState(0);
-  useEffect(() => () => ink()?.focus({ preventScroll: true }), []);
+  useEffect(() => caret, []); // on closing: the box has the caret again
   const asked = words.trim();
   useEffect(() => {
     let old = false;
@@ -19,14 +19,13 @@ export function Find() {
     };
   }, [asked]);
 
-  const list = asked ? [...hits, { title: "", fact: "" }] : hits;
+  const list = asked ? [...hits, { title: "", fact: "", page: "" }] : hits;
   const close = () => set({ finding: false });
   const pick = (hit?: Hit) => {
     if (!hit) return;
-    if (hit.page) return go({ at: "page", page: hit.page });
-    if (hit.course) return go({ at: "course", course: hit.course });
+    if (hit.page) return go(hit.page);
     window.chiron.say(crypto.randomUUID(), "home", asked);
-    go({ at: "home" });
+    go("home");
   };
   const move = (by: number) => list.length && setSel((sel + by + list.length) % list.length);
   useKey("up", () => move(-1));
@@ -54,12 +53,10 @@ export function Find() {
           <button
             type="button"
             className={`fr${i === sel ? " sel" : ""}`}
-            key={hit.page ?? hit.course ?? "ask"}
+            key={hit.page}
             onClick={() => pick(hit)}
           >
-            <span>
-              {hit.page || hit.course ? <Prose md={hit.title} inline /> : `Ask: ${asked}`}
-            </span>
+            <span>{hit.page ? <Prose md={hit.title} inline /> : `Ask: ${asked}`}</span>
             <span className="fact">{hit.fact}</span>
           </button>
         ))}

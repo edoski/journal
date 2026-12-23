@@ -10,20 +10,19 @@ import { Prose } from "./prose.tsx";
 import { go, useStore } from "./store.ts";
 
 const WHOLE = -1;
-const open = (page: PageId) => go({ at: "page", page });
 
 /** The exams, to read. A click makes one a line to write on, and what he writes there may change anything. */
-function Exams({ course: { id, exams, short, draft, turns, trouble } }: { course: Course_ }) {
+function Exams({ course: { page, exams, short, draft, turns, trouble } }: { course: Course_ }) {
   const { chiron } = window;
-  const notice = useStore((s) => s.today.notice);
+  const { notice } = useStore().today;
   const [at, setAt] = useState(0); // the line he clicked
   const [writing, write] = useState(!!draft);
   useKey("leave", () => (writing ? write(false) : false));
-  const { live, say, line } = useReply(id, turns);
+  const { live, say, line } = useReply();
   const asks = !live && say.trimEnd().endsWith("?"); // below the line, so he can answer on it
   const owed = !live && !trouble && turns.at(-1)?.say === ""; // with trouble, it waits for his Return
   useEffect(() => {
-    if (writing || owed) chiron.open(id); // Claude starts
+    if (writing || owed) chiron.open(page); // Claude starts
   }, [writing]);
   useEffect(() => write((now) => (live ? false : asks || now)), [live, asks]);
   return (
@@ -33,7 +32,7 @@ function Exams({ course: { id, exams, short, draft, turns, trouble } }: { course
         if (his && writing)
           return (
             <div className="line" key={i}>
-              <Box page={id} on={exams.length > 1 ? exam : undefined} />
+              <Box on={exams.length > 1 ? exam : undefined} />
             </div>
           );
         const click = () => {
@@ -53,13 +52,13 @@ function Exams({ course: { id, exams, short, draft, turns, trouble } }: { course
         </div>
       ))}
       {trouble ? (
-        <button type="button" className="line" onClick={() => chiron.retry(id)}>
+        <button type="button" className="line" onClick={() => chiron.retry(page)}>
           {trouble}
         </button>
       ) : (
         asks && <div className="line">{line}</div>
       )}
-      {notice?.course === id && (
+      {notice?.course === page && (
         <div className="line">
           <Said notice={notice} />
         </div>
@@ -76,15 +75,14 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
   );
   const arc = Math.min(picked, arcs.length - 1); // he may just have left out all of the last one
   const [look, setLook] = useState<PageId>();
-  const notice = useStore((s) => s.today.notice);
-  const height = useStore((s) => s.height);
-  const room = useStore((s) => s.width - (s.folded ? 0 : s.side) - 96);
-  const width = Math.min(1120, room) - 340;
+  const { today, folded, side } = useStore();
+  const { notice } = today;
+  const width = Math.min(1120, innerWidth - (folded ? 0 : side) - 96) - 340;
 
   const whole = arc === WHOLE;
   const shown = whole ? topics : topics.filter((t) => t.arc === arc);
-  const all = whole ? wholeLayout(topics, arcs.length, width, height) : undefined;
-  const one = whole ? undefined : arcLayout(shown, width, height);
+  const all = whole ? wholeLayout(topics, arcs.length, width, innerHeight) : undefined;
+  const one = whole ? undefined : arcLayout(shown, width, innerHeight);
   const { at, height: tall } = (all ?? one)!;
   const lit = look === undefined ? undefined : lights(topics, look);
   const glow = (page: PageId) => (lit?.topic(page) ? " lit" : "");
@@ -100,34 +98,27 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
   useKey("down", () => (ink() ? false : show(arc + 1)));
   useKey("send", () => {
     if (ink()?.value.trim()) return false;
-    if (course.trouble) return void window.chiron.retry(course.id);
-    if (notice?.course === course.id && notice.act === "heed") return heed(notice);
-    if (!ink() && here) open(here.page);
+    if (course.trouble) return void window.chiron.retry(course.page);
+    if (notice?.course === course.page && notice.act === "heed") return heed(notice);
+    if (!ink() && here) go(here.page);
   });
 
   const pane = useRef<HTMLDivElement>(null);
-  const wires = () => {
-    if (whole) return;
-    const nodes = new Map(
-      [...pane.current!.querySelectorAll<HTMLElement>(".mn")].map((e) => [e.dataset.page, e]),
-    );
-    for (const path of pane.current!.querySelectorAll<SVGPathElement>(".ln path")) {
-      const [a, b] = [nodes.get(path.dataset.from!)!, nodes.get(path.dataset.to!)!];
-      const mid = (e: HTMLElement) => e.offsetLeft + e.offsetWidth / 2;
-      const from = { x: mid(a), y: a.offsetTop + a.offsetHeight + 5 };
-      path.setAttribute("d", drop(from, { x: mid(b), y: b.offsetTop - 6 }));
-    }
-  };
-  // Titles wrap to one line or two, so the links are measured once the words stand.
-  useLayoutEffect(wires);
+  const node = (page?: PageId) =>
+    pane.current!.querySelector<HTMLElement>(`.mn[data-page="${page}"]`);
   useLayoutEffect(() => {
-    const at = topic ?? here?.page;
-    pane.current!.querySelector(`.mn[data-page="${at}"]`)?.scrollIntoView({ block: "nearest" });
-  }, []);
-  useEffect(() => {
-    document.fonts.addEventListener("loadingdone", wires);
-    return () => document.fonts.removeEventListener("loadingdone", wires);
+    if (whole) return;
+    // Titles wrap to one line or two, so the links are measured once the words stand.
+    for (const path of pane.current!.querySelectorAll<SVGPathElement>("path[data-from]")) {
+      const { from, to } = path.dataset as Record<string, PageId>;
+      const [a, b] = [at.get(from!)!, at.get(to!)!];
+      const under = a.y + node(from)!.offsetHeight + 5;
+      path.setAttribute("d", drop({ x: a.x, y: under }, { x: b.x, y: b.y - 6 }));
+    }
   });
+  useLayoutEffect(() => {
+    node(topic ?? here?.page)?.scrollIntoView({ block: "nearest" });
+  }, []);
 
   const state = new Map(topics.map((t) => [t.page, t.state]));
   const kind = (t: Topic) =>
@@ -140,7 +131,7 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
       {/* biome-ignore lint/a11y/noStaticElementInteractions: pointing only lights; each topic is a button */}
       <div
         className={`cp${whole ? " whole" : ""}${lit ? " look" : ""}`}
-        style={{ "--r": `${lineHeight(arcs.length, height)}px` }}
+        style={{ "--r": `${lineHeight(arcs.length, innerHeight)}px` }}
         onMouseOver={point}
         onFocus={point}
         onMouseLeave={() => setLook(undefined)}
@@ -201,7 +192,7 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
                   className={`mn${kind(t)}${flip}${glow(t.page)}`}
                   key={t.page}
                   data-page={t.page}
-                  onClick={() => open(t.page)}
+                  onClick={() => go(t.page)}
                   style={
                     one
                       ? { left: x - one.wide / 2, top: y, width: one.wide }

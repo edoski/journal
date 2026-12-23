@@ -6,16 +6,14 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import net from "node:net";
 import os from "node:os";
 import { join, resolve } from "node:path";
-import readline from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
 import type { Patch } from "../src/core/course.ts";
 import type { Bodies, Day, Event } from "../src/core/log.ts";
 import { openRecord } from "../src/core/log.ts";
-import { t3 } from "./world.ts";
+import { claude, t3 } from "./world.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const electron = createRequire(import.meta.url)("electron") as unknown as string;
@@ -84,12 +82,9 @@ export async function open(x: {
   const home = fs.mkdtempSync(join(os.tmpdir(), "chiron-")); // stands in for his home folder
   const data = x.where?.(home) ?? join(home, "data");
   const wrapper = join(home, "claude");
-  const line = join(home, "line");
   for (const dir of [data, join(home, "user")]) fs.mkdirSync(dir, { recursive: true });
   if (real) fs.symlinkSync(join(os.homedir(), ".t3"), join(home, "user/.t3"));
   const token = real ? "" : t3(join(home, "user"));
-  const quoted = [process.execPath, join(root, "test/claude.mjs"), line].map((s) => `'${s}'`);
-  fs.writeFileSync(wrapper, `#!/bin/sh\nexec ${quoted.join(" ")} "$@"\n`, { mode: 0o755 });
   if (x.events) {
     const record = openRecord(data);
     for (const e of x.events) record.add(e);
@@ -188,7 +183,8 @@ export async function open(x: {
       record.close();
       return events;
     },
-    /** Quits and forgets everything. */
+    /** Quits and forgets everything. `await using app = await open(…)` does it at the end of a test. */
+    [Symbol.asyncDispose]: () => app.close(),
     async close() {
       await app.quit();
       server.close();
@@ -208,22 +204,22 @@ export async function open(x: {
     await gone;
     await browser?.disconnect();
   }
-  const server = net.createServer(async (socket) => {
-    socket.on("error", () => {});
-    for await (const said of readline.createInterface(socket)) {
-      const ask: Ask = JSON.parse(said);
-      const news = ask.text.slice(ask.text.lastIndexOf("New from him:"));
-      ask.said = [...news.matchAll(/^\[(m\d+)\] him/gm)].map((m) => m[1]!);
-      app.asks.push(ask);
-      app.claudes.add(ask.pid);
-      socket.write(`${JSON.stringify(await app.tutor(ask))}\n`);
-    }
+  const server = await claude(wrapper, (ask) => {
+    const news = ask.text.slice(ask.text.lastIndexOf("New from him:"));
+    ask.said = [...news.matchAll(/^\[(m\d+)\] him/gm)].map((m) => m[1]!);
+    app.asks.push(ask);
+    app.claudes.add(ask.pid);
+    return app.tutor(ask);
   });
-  await once(server.listen(line), "listening");
-  server.unref(); // a start that fails ends the run instead of hanging it
   return app.start(x.day).catch(async (e) => {
     await app.close();
     throw e;
   });
 }
 export type App = Awaited<ReturnType<typeof open>>;
+
+/** No reply is on its way, and what came is drawn. */
+export const settled = (app: App) =>
+  app.page.waitForFunction(() => !document.querySelector(".lesson .live, .lesson .dot"), {
+    polling: 20,
+  });

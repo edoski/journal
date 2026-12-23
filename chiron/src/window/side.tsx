@@ -1,42 +1,26 @@
 // The sidebar, by T3 Code's rule: a page is in exactly one place. What needs him today is the list;
 // the rest waits in a folded shelf and comes back by itself.
-import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { PageId, Row } from "../api.ts";
 import { Icon } from "./icons.tsx";
 import { useKey } from "./keys.ts";
 import { Prose } from "./prose.tsx";
 import { courseOf, folder, go, set, useStore } from "./store.ts";
 
-const open = (page: PageId) => go({ at: "page", page });
-
-function Menu({ close, children }: { close: () => void; children: ReactNode }) {
-  useKey("leave", close);
-  const away = useEffectEvent((e: MouseEvent) => {
-    if (!(e.target as Element).closest(".menu, .scope")) close();
-  });
-  useEffect(() => {
-    const down = (e: MouseEvent) => away(e);
-    addEventListener("mousedown", down);
-    return () => removeEventListener("mousedown", down);
-  }, []);
-  return <div className="menu">{children}</div>;
-}
-
 export function Side() {
-  const { today, held, screen, scope, sel, writing } = useStore((s) => s);
-  const [menu, setMenu] = useState(false);
+  const { today, held, page, course, scope, sel, writing, folded, finding } = useStore();
   const [shelves, setShelves] = useState<string[]>([]);
-  const course = (id: string) => today.courses.find((c) => c.id === id);
-  const tile = (id: string) => <i className="mo">{course(id)?.tile}</i>;
+  const named = (id: string) => today.courses.find((c) => c.id === id);
+  const tile = (id: string) => <i className="mo">{named(id)?.tile}</i>;
   const inScope = (x: { page: PageId }) => !scope || courseOf(x.page) === scope;
-  const here = screen.at === "page" ? screen.page.page : undefined;
+  const here = page?.page;
   const list = held.filter(inScope);
   const waiting = today.waiting.filter((x) => inScope(x) && !held.some((r) => r.page === x.page));
 
   const status = ({ page, reason }: Row) => {
     const row = today.rows.find((r) => r.page === page);
     if (!row) {
-      const back = [...today.done, ...today.waiting].find((x) => x.page === page)?.back;
+      const back = today.waiting.find((x) => x.page === page)?.back;
       return back ? `Back ${back}` : reason;
     }
     if (page === here) return; // he is looking at it
@@ -61,18 +45,13 @@ export function Side() {
     );
   };
   const pick = (id?: string) => {
-    setMenu(false);
-    if (!id) return void (screen.at === "course" ? go({ at: "home" }) : set({ scope: undefined }));
+    // Else the menu, as it closes, hands its focus to the button behind it, and the next Return opens it again.
+    document.querySelector<HTMLElement>(".menu :focus")?.blur();
     set({ scope: id });
-    go({ at: "course", course: id });
+    if (id || course) go(id ?? "home");
   };
 
-  const fresh = () => {
-    setMenu(false);
-    folder();
-  };
-
-  useKey("row", (n) => list[n - 1] && open(list[n - 1]!.page));
+  useKey("row", (n) => list[n - 1] && go(list[n - 1]!.page));
 
   return (
     <aside className={writing && here ? "soft" : ""}>
@@ -86,47 +65,46 @@ export function Side() {
           </button>
           <button
             type="button"
-            className={`snew${screen.at === "home" ? " on" : ""}`}
+            className={`snew${page || course ? "" : " on"}`}
             title="New  ⌘N"
-            onClick={() => go({ at: "home" })}
+            onClick={() => go("home")}
           >
             <Icon of="pen" />
           </button>
         </div>
-        <button type="button" className="scope" onClick={() => setMenu(!menu)}>
+        <button type="button" className="scope" popoverTarget="menu">
           {scope && tile(scope)}
-          <span>{scope ? course(scope)?.title : "All courses"}</span>
+          <span>{scope ? named(scope)?.title : "All courses"}</span>
           <Icon of="chev" size={12} />
         </button>
-        {menu && (
-          <Menu close={() => setMenu(false)}>
-            <button type="button" onClick={() => pick()}>
-              All courses
-            </button>
-            {today.courses.map(
-              (c) =>
-                !c.finished && (
-                  <button type="button" key={c.id} onClick={() => pick(c.id)}>
-                    {tile(c.id)}
-                    <span>{c.title}</span>
-                    <em>{c.exam}</em>
-                  </button>
-                ),
-            )}
-            <button type="button" onClick={fresh}>
-              New course from a folder…
-            </button>
-          </Menu>
-        )}
+        {/* In the browser's own layer, above all: a click anywhere closes it, and so does Escape. */}
+        <div className="menu" popover="auto" id="menu" hidden={folded || finding}>
+          <button type="button" popoverTarget="menu" onClick={() => pick()}>
+            All courses
+          </button>
+          {today.courses.map(
+            (c) =>
+              !c.finished && (
+                <button type="button" popoverTarget="menu" key={c.id} onClick={() => pick(c.id)}>
+                  {tile(c.id)}
+                  <span>{c.title}</span>
+                  <em>{c.exam}</em>
+                </button>
+              ),
+          )}
+          <button type="button" popoverTarget="menu" onClick={() => folder()}>
+            New course from a folder…
+          </button>
+        </div>
         <div className="sscroll">
           {list.map((r, i) => {
-            const aim = screen.at === "home" && i === sel;
+            const aim = !page && !course && i === sel;
             return (
               <button
                 type="button"
                 key={r.page}
                 className={`sr${r.page === here ? " on" : aim ? " aim" : ""}`}
-                onClick={() => open(r.page)}
+                onClick={() => go(r.page)}
               >
                 <span>
                   {tile(courseOf(r.page))}
@@ -149,7 +127,7 @@ export function Side() {
                 type="button"
                 key={x.page}
                 className={`sk${x.page === here ? " on" : ""}`}
-                onClick={() => open(x.page)}
+                onClick={() => go(x.page)}
               >
                 {tile(courseOf(x.page))}
                 <span>

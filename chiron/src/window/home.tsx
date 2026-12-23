@@ -1,18 +1,19 @@
 // Home: one question, the box, and one line that says what Return does with nothing written.
 import { type ReactNode, useEffect } from "react";
-import type { Notice, PageId, Turn } from "../api.ts";
+import type { Notice } from "../api.ts";
 import { Box } from "./box.tsx";
 import { Icon } from "./icons.tsx";
 import { ink, useKey } from "./keys.ts";
 import { Prose } from "./prose.tsx";
-import { away, courseOf, folder, go, readNote, set, useStore } from "./store.ts";
+import { away, courseOf, folder, go, here, readNote, set, useStore } from "./store.ts";
 
 /** The last thing said on Home or on a course's own page, until he moves on from it. Escape stops it. */
-export function useReply(page: PageId, turns: Turn[]) {
-  const { seen, words } = useStore((s) => s);
+export function useReply() {
+  const state = useStore();
+  const { page, turns } = here(state);
   const last = turns.at(-1);
   const live = !!last?.live;
-  const say = (live && words[page]?.say) || (last?.id !== seen[page] && last?.say) || "";
+  const say = (last?.id !== state.seen[page] && last?.say) || "";
   useKey("leave", () => (live ? void window.chiron.stop(page) : say ? readNote() : false));
   useEffect(() => {
     const moved = (e: KeyboardEvent) => !e.metaKey && !e.ctrlKey && e.key !== "Shift" && readNote();
@@ -23,7 +24,7 @@ export function useReply(page: PageId, turns: Turn[]) {
 }
 
 export const heed = ({ act, course }: Notice) =>
-  act === "open" ? go({ at: "course", course: course! }) : window.chiron.heed("act");
+  act === "open" ? go(course!) : window.chiron.heed("act");
 /** What the app itself has to say. A click acts on it, and one beside it stops it or puts it away. */
 export function Said({ notice, enter }: { notice: Notice; enter?: boolean }) {
   const { text, act, id, over } = notice;
@@ -49,7 +50,7 @@ export function Said({ notice, enter }: { notice: Notice; enter?: boolean }) {
 }
 
 export function Home() {
-  const { today, scope, sel } = useStore((s) => s);
+  const { today, scope, sel } = useStore();
   const rows = today.rows.filter((r) => !scope || courseOf(r.page) === scope);
   const row = rows[Math.min(sel, rows.length - 1)];
   const { notice, trouble, next, after, courses } = today;
@@ -59,9 +60,9 @@ export function Home() {
     ink()?.select();
     document.execCommand("delete"); // the browser's own, so that one undo brings it back
   });
-  const reply = useReply("home", today.turns);
+  const reply = useReply();
   const busy = reply.live || !!reply.say;
-  const open = page ? () => go({ at: "page", page }) : undefined;
+  const open = page ? () => go(page) : undefined;
   /** The line under the box, and what Return does with nothing written. */
   const offer = (): [ReactNode, (() => unknown)?] => {
     if (trouble) return [trouble, () => window.chiron.retry("home")];
@@ -89,7 +90,7 @@ export function Home() {
     <div className="scroll">
       <div className="col hm">
         <h1>{today.heading}</h1>
-        <Box page="home" />
+        <Box />
         {line && (!first || busy) && (
           <div className="under1">
             {does && (trouble || !busy) ? (

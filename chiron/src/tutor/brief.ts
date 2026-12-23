@@ -3,9 +3,10 @@ import { existsSync, readFileSync } from "node:fs";
 import type { PageId } from "../api.ts";
 import { dateOf } from "../core/exam.ts";
 import type { Course, Day, Event } from "../core/log.ts";
-import { attempts, page as meaning, pageOf, place } from "../core/page.ts";
-import { read, type Standing, today } from "../core/review.ts";
+import { attempts, place } from "../core/page.ts";
+import { read, type Standing } from "../core/review.ts";
 import { photoFile } from "../photos.ts";
+import type { Content } from "./claude.ts";
 import { cited } from "./pages.ts";
 
 const written = (d: Day) =>
@@ -35,14 +36,10 @@ function line(e: Event, rows: readonly Event[]): string {
     const mean = rows.find(
       (r): r is Replied => r.kind === "reply" && (r.id === about || r.body.to.includes(about!)),
     );
-    return [
-      `[${short(e.id)}] him${sure ? ` (${sure})` : ""}: ${wrote(e)}`,
-      ...(mean
-        ? [`  (about this exchange: ${exchange(mean, rows).join("\n")})`]
-        : about && !e.page
-          ? [`  (he wrote it on the line “${about}”)`]
-          : []),
-    ].join("\n");
+    const on = mean
+      ? `about this exchange: ${exchange(mean, rows).join("\n")}`
+      : about && !e.page && `he wrote it on the line “${about}”`;
+    return `[${short(e.id)}] him${sure ? ` (${sure})` : ""}: ${wrote(e)}${on ? `\n  (${on})` : ""}`;
   }
   if (e.kind === "cut") return `you began: "${e.body.say}" and were cut off there`;
   if (e.kind !== "reply") return "";
@@ -81,23 +78,19 @@ export function photos(
   rows: readonly Event[],
   to: readonly string[],
   fresh: boolean,
-) {
+): Content {
   const last = rows.findLast((e): e is Replied => e.kind === "reply");
   const about = rows.map((e) => e.kind === "said" && to.includes(e.id) && e.body.about);
   const seen = [...to, ...about, ...((fresh && last?.body.to) || [])];
   const sent = rows.filter((e): e is Said => e.kind === "said" && seen.includes(e.id));
   return sent.flatMap((e) =>
-    (e.body.photos ?? []).flatMap((id) => {
+    (e.body.photos ?? []).flatMap((id): Content => {
       const [name, file] = [names(rows).short(e.id), photoFile(home, id)];
-      if (!existsSync(file))
-        return [{ type: "text" as const, text: `A photo of [${name}] is lost.` }];
+      if (!existsSync(file)) return [{ type: "text", text: `A photo of [${name}] is lost.` }];
       const data = readFileSync(file, "base64");
       return [
-        { type: "text" as const, text: `Photo sent with [${name}]:` },
-        {
-          type: "image" as const,
-          source: { type: "base64" as const, media_type: "image/jpeg" as const, data },
-        },
+        { type: "text", text: `Photo sent with [${name}]:` },
+        { type: "image", source: { type: "base64", media_type: "image/jpeg", data } },
       ];
     }),
   );
@@ -144,26 +137,22 @@ export async function opening(
   const { course: id, page: topic } = place(page);
   const { maps, all, rows: every } = read(events, day);
   const course = maps.get(id)!;
-  const rows = every.filter((e) => pageOf(e) === page);
-  const now = meaning(rows);
-  const item = (t: string) => all.find((x) => x.course === id && x.topic === t);
-  const name = (t: string) => {
-    const x = item(t);
-    return `${t} "${course.topics[t]?.title}"${x ? ` (${known(x.now)})` : ""}`;
-  };
-  const here = item(topic);
+  const item = (t: string) => all.find((x) => x.course === id && x.topic === t)!;
+  const name = (t: string) => `${t} "${item(t).title}" (${known(item(t).now)})`;
+  const { title, needs, dawn, now, page: at } = item(topic);
+  const { rows } = at;
   const list = (label: string, xs: readonly string[], sep = "; ") =>
     `${label}: ${xs.length ? xs.join(sep) : "none"}.`;
 
   const tries = attempts(every).filter(
     (a) => a.course === id && a.results.some((r) => r.topic === topic),
   );
-  const last = tries.filter((a) => a.day < day && a.day !== here?.dawn.began).at(-1)?.day;
+  const last = tries.filter((a) => a.day < day && a.day !== dawn.began).at(-1)?.day;
   const review = tries.find((a) => a.day === last);
-  const due = here?.dawn.due;
+  const { due } = dawn;
   const state = [
-    `State: ${here ? known(here.now) : "not studied"}`,
-    ...(here?.dawn.last ? [`last studied ${here.dawn.last}`] : []),
+    `State: ${known(now)}`,
+    ...(dawn.last ? [`last studied ${dawn.last}`] : []),
     ...(due && due <= day ? ["today is its review"] : due ? [`its next review is ${due}`] : []),
   ];
   const sittings = Object.values(course.sittings).flatMap((s) => {
@@ -189,9 +178,9 @@ export async function opening(
   const { passages, files } = await cited(course, topic);
   return [
     `# This page
-Course ${course.title}. This page: ${topic}, "${course.topics[topic]!.title}". Today is ${written(day)}.
+Course ${course.title}. This page: ${topic}, "${title}". Today is ${written(day)}.
 ${state.join(", ")}.
-${list("It needs", course.topics[topic]!.needs.map(name))}
+${list("It needs", needs.map(name))}
 ${list(
   "Needing it later",
   Object.keys(course.topics)
@@ -227,10 +216,10 @@ ${list(
     `# So far
 ${talk.join("\n") || "(nothing yet)"}`,
 
-    now.open
-      ? `Open question${now.open.helped ? " (he has had help)" : ""}: ${now.open.ask.text}\nYour committed answer: ${now.open.ask.answer}`
+    at.open
+      ? `Open question${at.open.helped ? " (he has had help)" : ""}: ${at.open.ask.text}\nYour committed answer: ${at.open.ask.answer}`
       : "No question is open.",
-    ...(now.next ? [`Kept for his next review, not shown to him: ${now.next.ask.text}`] : []),
+    ...(at.next ? [`Kept for his next review, not shown to him: ${at.next.ask.text}`] : []),
     news(rows, to, day),
   ].join("\n\n");
 }
@@ -255,20 +244,20 @@ export function home(
   const all = read(events, day);
   const { maps, exams } = all;
   const why = { open: "started", review: "due for review", look: "a last look", new: "new" };
-  const list = today(all, day).map(
-    (r) =>
-      `${maps.get(r.course)!.title}: ${maps.get(r.course)!.topics[r.topic]!.title}, ${why[r.why]}`,
-  );
-  const asks = exams.asks.map(
-    (a) => `${maps.get(a.course)!.sittings[a.sitting]!.title} of ${a.course}, ${a.date}`,
-  );
-  const rows = all.rows.filter((e) => pageOf(e) === page && e.kind !== "course");
+  const list = all.today.map((x) => `${maps.get(x.course)!.title}: ${x.title}, ${why[x.why!]}`);
+  const asks = exams.asks.map((a) => `${a.sitting.title} of ${a.course}, ${a.date}`);
+  const rows = all.page(page).rows.filter((e) => e.kind !== "course");
   const old = rows.filter((e) => e.day === day && !to.includes(e.id) && e.kind !== "cut");
   const here = maps.get(page)?.title;
-  return `Today is ${written(day)}.
-Today's list: ${list.join("; ") || "nothing left"}.${here ? `\nHe writes on the page of ${here}: that is the course he means, unless he names another.` : ""}${asks.length ? `\nOver, and the app is asking him how it went: ${asks.join("; ")}.` : ""}
-Earlier today:
-${old.map((e) => line(e, rows)).join("\n") || "(nothing)"}
-
-${news(rows, to, day)}`;
+  return [
+    `Today is ${written(day)}.`,
+    `Today's list: ${list.join("; ") || "nothing left"}.`,
+    here &&
+      `He writes on the page of ${here}: that is the course he means, unless he names another.`,
+    asks.length > 0 && `Over, and the app is asking him how it went: ${asks.join("; ")}.`,
+    `Earlier today:\n${old.map((e) => line(e, rows)).join("\n") || "(nothing)"}`,
+    `\n${news(rows, to, day)}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }

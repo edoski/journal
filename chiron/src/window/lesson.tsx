@@ -1,7 +1,7 @@
 // One topic's page: everything said about it, the open question, and the box. One rule: nothing already
 // drawn moves while a reply comes, and he scrolls it himself whenever he likes.
-import { Component, memo, type ReactNode } from "react";
-import type { His, Page, Turn as TurnOf, Words } from "../api.ts";
+import { Component, createRef, memo, type ReactNode } from "react";
+import type { His, Page, Turn as TurnOf } from "../api.ts";
 import { Box, dispute } from "./box.tsx";
 import { ink, useKey } from "./keys.ts";
 import { Photos } from "./photos.tsx";
@@ -12,8 +12,8 @@ const TOP = 96; // where a turn starts, below the bar
 const REST = 32; // between the open question and the box
 const EASE = "cubic-bezier(.2,0,0,1)";
 
-function Said({ page, his, mark = his.mark }: { page: string; his: His; mark?: His["mark"] }) {
-  const { text } = his;
+function Said({ page, his }: { page: string; his: His }) {
+  const { text, mark } = his;
   const from = mark?.at ? text.indexOf(mark.at) : -1;
   const to = from + (mark?.at?.length ?? 0);
   const [, word, rest] = /^([^,]*)(.*)$/.exec(mark?.text ?? "")!;
@@ -51,17 +51,11 @@ const Dot = () => (
   </div>
 );
 
-const Turn = memo(function Turn(x: {
-  page: string;
-  turn: TurnOf;
-  at: number;
-  last: boolean;
-  words?: Words;
-}) {
-  const { turn, at, words } = x;
-  const say = words?.say || turn.say;
+type Drawn = { page: string; turn: TurnOf; at: number };
+const Turn = memo(function Turn({ page, turn, at }: Drawn) {
+  const { say, ask } = turn;
   return (
-    <div className={`turn ${x.last ? "last" : "old"}${turn.live ? " live" : ""}`}>
+    <div className={`turn${turn.live ? " live" : ""}`}>
       {turn.stamp && <div className="stamp">{turn.stamp}</div>}
       {turn.asked && (
         <div className="q t" data-k={`q${at}`}>
@@ -70,19 +64,19 @@ const Turn = memo(function Turn(x: {
       )}
       {turn.hint && <Hint md={turn.hint} k={`h${at}`} />}
       {turn.his.map((his) => (
-        <Said key={his.id} page={x.page} his={his} mark={words?.marks[his.id]} />
+        <Said key={his.id} page={page} his={his} />
       ))}
       {say && (
         <div className="say t" data-k={`s${at}`}>
           <Prose md={say} half={turn.live} />
         </div>
       )}
-      {words?.ask && (
+      {ask && (
         <div className="q" data-k="open">
-          <Prose md={words.ask} half />
+          <Prose md={ask} half />
         </div>
       )}
-      {turn.live && !say && !words?.ask && <Dot />}
+      {turn.live && !say && !ask && <Dot />}
     </div>
   );
 });
@@ -97,23 +91,22 @@ interface Scrolled {
 }
 /** Where the page rests. The only code that ever scrolls it. */
 class Scroll extends Component<Scrolled> {
-  root: HTMLDivElement | null = null;
+  root = createRef<HTMLDivElement>();
   pad = TOP;
   room = 0; // the lowest line above the box, when it was last measured
   y = 0; // where the page was last put, so that any other scroll is his own
   inView = true; // the question, above the box
   his = false;
-  moves = new Map<HTMLElement, Animation>();
   seen = new ResizeObserver(() => this.rest());
 
-  part = (name: string) => this.root!.querySelector<HTMLElement>(name);
+  part = (name: string) => this.root.current!.querySelector<HTMLElement>(name);
+  parts = (name = "[data-k]") => [...this.root.current!.querySelectorAll<HTMLElement>(name)];
   get page() {
     return this.part(".scroll")!;
   }
   get end() {
-    return this.part(".open:not(:empty)") ?? this.part(".turn.last");
+    return this.part(".open:not(:empty)") ?? this.part(".turn:last-child");
   }
-  parts = () => [...this.root!.querySelectorAll<HTMLElement>("[data-k]")];
   // Layout only: an element that is still gliding counts as where it will be.
   bottom = () => (this.end ? this.end.offsetTop + this.end.offsetHeight : 0) - this.page.scrollTop;
   to(y: number) {
@@ -147,8 +140,8 @@ class Scroll extends Component<Scrolled> {
     this.pad = TOP;
     this.his = false;
     this.to(0);
-    const turn = this.part(".turn.last")!;
-    const from = this.part(".turn.last .dot") ?? turn;
+    const turn = this.part(".turn:last-child")!;
+    const from = this.part(".turn:last-child .dot") ?? turn;
     this.to(Math.max(turn.offsetTop - TOP, from.offsetTop - this.page.clientHeight / 2, 0));
   }
   /** The question rests just above the box; a page longer than the window opens at its end. */
@@ -163,7 +156,7 @@ class Scroll extends Component<Scrolled> {
 
   componentDidMount() {
     this.open();
-    document.fonts.ready.then(() => this.root && !this.moves.size && this.open());
+    document.fonts.ready.then(() => this.root.current && this.open());
     for (const part of [".scroll", ".foot"]) this.seen.observe(this.part(part)!);
   }
   componentWillUnmount() {
@@ -171,16 +164,15 @@ class Scroll extends Component<Scrolled> {
   }
   /** Where it will rest, and how far it still has to glide. */
   place = (e: HTMLElement) => {
-    const off = this.moves.has(e) ? new DOMMatrix(getComputedStyle(e).transform).m42 : 0;
+    const off = new DOMMatrix(getComputedStyle(e).transform).m42;
     return { top: e.getBoundingClientRect().top - off, off };
   };
   getSnapshotBeforeUpdate() {
-    const said = [...this.root!.querySelectorAll<HTMLElement>(".turns :is(.u, .say)")];
     return {
       at: new Map(this.parts().map((e) => [e.dataset.k!, this.place(e)])),
       y: this.page.scrollTop,
       box: { top: this.part(".comp")!.getBoundingClientRect().top, off: 0 },
-      last: said.at(-1)?.dataset.k,
+      last: this.parts(".turns :is(.u, .say)").at(-1)?.dataset.k,
     };
   }
   componentDidUpdate(
@@ -191,7 +183,7 @@ class Scroll extends Component<Scrolled> {
     const now = this.props;
     const parts = this.parts();
     const idle = !old.live && !old.hinting;
-    const words = this.part(".turn.last .u")?.dataset.k;
+    const words = this.part(".turn:last-child .u")?.dataset.k;
     const sent = !!words && !was.at.has(words); // just now, so his place is with them
     if (now.live && now.live !== old.live && (sent || !this.his)) this.reply();
     else {
@@ -202,7 +194,7 @@ class Scroll extends Component<Scrolled> {
       if (Math.abs(by) > 0.5) this.to(was.y + by);
       if (!idle && !this.busy && !this.his) {
         // It landed: the question comes up to the box, unless that would hide where the reply starts.
-        const start = this.part(".turn.last .say") ?? this.part(".turn.last");
+        const start = this.part(".turn:last-child .say") ?? this.part(".turn:last-child");
         const over = this.bottom() - this.room;
         if (over > 0 && !(start && start.offsetTop - this.y - over < TOP)) this.to(this.y + over);
         this.look();
@@ -222,28 +214,21 @@ class Scroll extends Component<Scrolled> {
     const left = (k = "") => (parts.some((e) => e.dataset.k === k) ? undefined : was.at.get(k));
     for (const e of parts) {
       const k = e.dataset.k!;
-      const words = e.matches(".last .u") ? was.box : undefined; // his words leave the box
+      const words = e.matches(".turn:last-child .u") ? was.box : undefined; // his words leave the box
       const from = was.at.get(k) ?? left(FROM[k]) ?? words;
       const { top, off } = this.place(e);
       const by = from ? from.top + from.off - top : 0;
       if (from ? Math.abs(by - off) < 0.5 : e.matches(".live :is(.say, .q)")) continue;
-      this.moves.get(e)?.cancel();
       const frames = from
         ? [{ transform: `translateY(${by}px)` }, { transform: "none" }]
         : [{ opacity: 0 }, { opacity: 1 }];
-      const move = e.animate(frames, { duration: from ? 240 : 160, easing: EASE });
-      this.moves.set(e, move);
-      move.onfinish = () => this.moves.delete(e);
+      e.animate(frames, { duration: from ? 240 : 160, easing: EASE }); // over one still on its way
     }
   }
   render() {
     const { dim, foot, children } = this.props;
     return (
-      <div
-        ref={(e) => {
-          this.root = e;
-        }}
-      >
+      <div ref={this.root}>
         <div
           className="scroll"
           onScroll={() => {
@@ -262,26 +247,26 @@ class Scroll extends Component<Scrolled> {
 
 export function Lesson({ page }: { page: Page }) {
   const id = page.page;
-  const words = useStore((s) => s.words[id]);
-  const dim = useStore((s) => s.writing);
+  const { writing } = useStore();
   const { open, closed, next, trouble } = page;
   const live = page.turns.find((t) => t.live);
-  const onward = () => go(next ? { at: "page", page: next.page } : { at: "home" });
+  const hinting = open?.hinting !== undefined;
+  const hint = open?.hinting || open?.hint;
+  const onward = () => go(next?.page ?? "home");
 
   useKey("send", () => {
     if (ink()?.value.trim() || page.photos.length) return false;
     if (trouble) return void window.chiron.retry(id);
     if (closed) return void onward();
   });
-  useKey("leave", () => (live || open?.hinting ? void window.chiron.stop(id) : false));
+  useKey("leave", () => (live || hinting ? void window.chiron.stop(id) : false));
 
-  const said = (open?.hinting && words?.say) || open?.hint;
   return (
     <Scroll
       turns={page.turns.length}
       live={live?.id}
-      hinting={open?.hinting}
-      dim={dim}
+      hinting={hinting}
+      dim={writing}
       foot={
         <>
           <div className="waits">
@@ -289,20 +274,13 @@ export function Lesson({ page }: { page: Page }) {
               <Said key={his.id} page={id} his={his} />
             ))}
           </div>
-          <Box page={id} />
+          <Box />
         </>
       }
     >
       <div className="turns">
         {page.turns.map((turn, at) => (
-          <Turn
-            key={at}
-            page={id}
-            turn={turn}
-            at={at}
-            last={at === page.turns.length - 1}
-            words={turn.live && words?.turn === turn.id ? words : undefined}
-          />
+          <Turn key={at} page={id} turn={turn} at={at} />
         ))}
       </div>
       <section className="open">
@@ -312,8 +290,8 @@ export function Lesson({ page }: { page: Page }) {
             <div className="q" data-k="open">
               <Prose md={open.text} />
             </div>
-            {said && <Hint md={said} k="hint" half={open.hinting} />}
-            {open.hinting && !words?.say && <Dot />}
+            {hint && <Hint md={hint} k="hint" half={hinting} />}
+            {open.hinting === "" && <Dot />}
           </>
         )}
         {trouble && (

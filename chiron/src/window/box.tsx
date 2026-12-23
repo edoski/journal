@@ -1,10 +1,10 @@
 // Where he writes, at the foot of a lesson and on Home. His words stay here until they are on disk.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { PageId } from "../api.ts";
 import { Icon } from "./icons.tsx";
-import { ink, useKey } from "./keys.ts";
+import { caret, ink, useKey } from "./keys.ts";
 import { Photos } from "./photos.tsx";
-import { away, set, useStore } from "./store.ts";
+import { away, here, set, useStore } from "./store.ts";
 
 type How = { sure?: "guess" | "sure"; about?: string };
 interface Writing {
@@ -18,14 +18,23 @@ const DISPUTE = "I disagree: ";
 
 /** He clicked the mark under one of his answers. */
 export function dispute(page: PageId, message: string) {
-  const box = ink();
-  if (!box || !written.has(page)) return;
+  const box = ink()!;
   written.get(page)!.about = message;
-  box.focus({ preventScroll: true });
+  caret();
   if (box.value.startsWith(DISPUTE)) return;
   box.setSelectionRange(0, 0);
   type(DISPUTE);
   box.setSelectionRange(box.value.length, box.value.length);
+}
+
+/** Where photos come in: chosen, dropped or pasted. Only a lesson's box draws it, so it also says he is in one. */
+const door = () => document.querySelector<HTMLInputElement>("input[type=file]");
+/** What he dropped or pasted, as if he had chosen it. False outside a lesson. */
+export function attach(files: FileList) {
+  const to = door();
+  if (!to) return false;
+  to.files = files;
+  return to.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 // The browser's own insertion, so that one undo takes it back.
@@ -48,30 +57,27 @@ function tidy(box: HTMLTextAreaElement) {
 }
 
 /** `on`: what he clicked to write here, when it says more than the page does. */
-export function Box({ page, on }: { page: PageId; on?: string }) {
-  const lesson = useStore((s) => (s.screen.at === "page" ? s.screen.page : undefined));
-  const course = useStore((s) => (s.screen.at === "course" ? s.screen.course : undefined));
-  const draft = useStore((s) => (lesson ?? course ?? s.today).draft);
-  const asks = useStore((s) => s.today.asks);
+export function Box({ on }: { on?: string }) {
+  const state = useStore();
+  const { page: lesson, course, today } = state;
+  const { page, draft } = here(state);
   const box = useRef<HTMLTextAreaElement>(null);
-  const file = useRef<HTMLInputElement>(null);
-  const [typed, setTyped] = useState(false);
   const [note, setNote] = useState("");
   const [coming, setComing] = useState(0); // photos on their way to disk
   const landed = useRef(Promise.resolve(true)); // whether all that came last were pictures
+  const [w] = useState(() => written.get(page) ?? { text: draft }); // it never becomes another page's box
+  const [typed, setTyped] = useState(!!w.text.trim());
   const photos = lesson?.photos ?? [];
   const any = typed || !!photos.length;
   const live = lesson?.turns.some((t) => t.live);
   const { chiron } = window;
 
   useLayoutEffect(() => {
-    if (!written.has(page)) written.set(page, { text: draft });
-    const { text } = written.get(page)!;
-    box.current!.value = text;
-    box.current!.focus({ preventScroll: true });
+    written.set(page, w);
+    box.current!.value = w.text;
+    caret();
     box.current!.scrollTop = box.current!.scrollHeight;
-    setTyped(!!text.trim());
-  }, [page]);
+  }, []);
   const moved = lesson?.moved;
   useLayoutEffect(() => {
     if (!moved) return;
@@ -81,28 +87,11 @@ export function Box({ page, on }: { page: PageId; on?: string }) {
     if (value) el.setSelectionRange(at, at); // he may be in the middle of it
     wrote(el.value, true);
   }, [moved]);
-  useEffect(() => {
-    const back = () =>
-      document.activeElement === document.body && ink()?.focus({ preventScroll: true });
-    addEventListener("focus", back);
-    return () => removeEventListener("focus", back);
-  }, []);
-  useEffect(() => {
-    if (!lesson) return;
-    const drag = (e: DragEvent) => {
-      if (!e.dataTransfer?.types.includes("Files")) return;
-      e.preventDefault();
-      if (e.type === "drop") add(e.dataTransfer.files);
-    };
-    for (const type of ["dragover", "drop"] as const) addEventListener(type, drag);
-    return () => {
-      for (const type of ["dragover", "drop"] as const) removeEventListener(type, drag);
-    };
-  }, [page]);
 
   /** One after another, so that they keep their order. */
-  function add(list: FileList) {
-    const files = [...list].map((f) => f.bytes()); // the list empties itself
+  function add(from: HTMLInputElement) {
+    const files = [...from.files!].map((f) => f.bytes());
+    from.value = ""; // so that the same one can be chosen again
     setNote("");
     setComing((n) => n + 1);
     landed.current = landed.current.then(async () => {
@@ -116,18 +105,17 @@ export function Box({ page, on }: { page: PageId; on?: string }) {
         setComing((n) => n - 1);
       }
     });
-    box.current?.focus({ preventScroll: true });
+    caret();
   }
 
   function wrote(text: string, took?: true) {
-    written.get(page)!.text = text;
+    w.text = text;
     chiron.draft(page, text, took);
     setTyped(!!text.trim());
   }
   async function send(sure?: How["sure"]) {
     if (!any && !coming) return;
     if (coming && !(await landed.current)) return; // he meant to send it with the photo
-    const w = written.get(page)!;
     if (w.sent?.on) return;
     const { text } = w;
     const about = text.startsWith(DISPUTE) ? w.about : on;
@@ -161,10 +149,10 @@ export function Box({ page, on }: { page: PageId; on?: string }) {
   useKey("send", () => (any || coming ? void send() : false)); // with nothing written, Return is the page's
   useKey("guess", () => void send("guess"));
   useKey("sure", () => void send("sure"));
-  const pick = () => (lesson ? file.current!.click() : false);
+  const pick = () => (lesson ? door()!.click() : false);
   const discard = (id: string) => {
     void chiron.discard(page, id);
-    box.current!.focus({ preventScroll: true }); // the button he pressed goes with the photo
+    caret(); // the button he pressed goes with the photo
   };
   useKey("hint", hint);
   useKey("photo", pick);
@@ -185,7 +173,7 @@ export function Box({ page, on }: { page: PageId; on?: string }) {
               : "Your answer"
             : course
               ? "When is the exam, or what changed?"
-              : (asks ?? "Ask, or tell me what changed")
+              : (today.asks ?? "Ask, or tell me what changed")
         }
         onInput={(e) => {
           const el = e.currentTarget;
@@ -198,28 +186,24 @@ export function Box({ page, on }: { page: PageId; on?: string }) {
         }}
         onPaste={(e) => {
           const { files } = e.clipboardData;
-          if (!lesson || !files.length) return;
-          e.preventDefault();
-          add(files);
+          if (files.length && attach(files)) e.preventDefault();
         }}
       />
       <div className="tools">
         {lesson && (
-          <button type="button" className="tl" title="Photo  ⇧⌘P" onClick={pick}>
-            <Icon of="photo" size={18} />
-          </button>
+          <>
+            <button type="button" className="tl" title="Photo  ⇧⌘P" onClick={pick}>
+              <Icon of="photo" size={18} />
+            </button>
+            <input
+              type="file"
+              accept="image/*,.heic,.heif"
+              multiple
+              hidden
+              onChange={(e) => add(e.currentTarget)}
+            />
+          </>
         )}
-        <input
-          ref={file}
-          type="file"
-          accept="image/*,.heic,.heif"
-          multiple
-          hidden
-          onChange={(e) => {
-            add(e.currentTarget.files!);
-            e.currentTarget.value = ""; // so that the same one can be chosen again
-          }}
-        />
         {lesson && !lesson.closed && (
           <button
             type="button"
