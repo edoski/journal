@@ -200,6 +200,23 @@ test("what he solves right after he was shown how is no proof; the one after it 
   assert.equal(w.all().at(-1)!.helped, false);
 });
 
+test("shown how after a miss, his next answer had help too", () => {
+  const w = taught();
+  w.mark(5, w.say(5, "2"), "wrong");
+  const how = w.put(5, "said", { text: "Show me how.", asks: "how", on: w.now().open!.id });
+  w.put(5, "reply", { to: [how], say: "Eliminate, then count.", ask: w.Q("Now this one") });
+  w.mark(5, w.say(5, "1"), "right");
+  assert.equal(w.all().at(-1)!.helped, true);
+});
+test("what he only asks beside an answer is no part of it", () => {
+  const w = taught();
+  const a = w.say(5, "1");
+  w.put(5, "cut", { to: [a], say: "Look at row" });
+  const asks = { text: "what is a pivot?", asks: true, on: w.now().open!.id, helped: true };
+  const q = w.put(5, "said", asks);
+  w.mark(5, a, "right", {}, {}, [a, q]);
+  assert.equal(w.all().at(-1)!.helped, false);
+});
 test("a guess on any part counts; a hint after the answer does not", () => {
   const w = taught();
   const a = w.say(5, "1", "guess"),

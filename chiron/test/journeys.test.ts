@@ -565,7 +565,8 @@ test("J8 he only asks, says how sure he is, and has it shown to him", async () =
     const question = await text_(app, ".open .q");
     await press(app, "Shift", "Meta", "a");
     await says("Ask anything");
-    await send(app, "is it 1?");
+    await app.page.keyboard.type("is it 1?");
+    await press(app, "Meta", "Enter"); // sure or not, he only asks
     await shows(app, "Try it: eliminate first.");
     await settled(app);
     assert.equal(await app.page.$(".turn:last-child .mk"), null);
@@ -643,14 +644,46 @@ test("a course without the mouse: its arcs, its whole graph, and Return opens wh
   await shows(app, "Travelling waves", ".bar b");
 });
 
-test("every key the sheet names does something, and the sheet itself closes with Escape", async () => {
+test("with the keys or the finder over it, a lesson hears nothing", async () => {
   await using app = await open({ day: tue5, events: w.taught(folder) });
-  await press(app, "Meta", "/");
-  await shows(app, "Show me how⇧⌘S", ".sheet div");
-  await press(app, "Escape");
-  assert.equal(await app.page.$(".sheet"), null);
+  await first(app, "Due");
+  await app.page.keyboard.type("half");
+  for (const [key, over] of [
+    ["/", ".sheet"],
+    ["k", ".finder"],
+  ] as const) {
+    await press(app, "Meta", key);
+    await app.page.waitForSelector(over);
+    await press(app, "Shift", "Meta", "h");
+    await press(app, "Shift", "Meta", "s");
+    await press(app, "Meta", "Enter");
+    await app.page.keyboard.type("x");
+    for (const _ of "123") await press(app, "Tab");
+    assert.equal(await app.page.evaluate(() => !!document.activeElement!.closest(".foot")), false);
+    await press(app, "Escape");
+    assert.equal(await app.page.$(over), null);
+    assert.equal(await box(app), "half");
+  }
+  await app.page.keyboard.type(" more"); // and the box has the caret again
+  assert.equal(await box(app), "half more");
+  assert.equal(app.asks.length, 0);
+  await press(app, "Meta", "n");
   await app.page.hover(".plus");
   await shows(app, "New course from a folder", ".tip");
+});
+
+test("a review he leaves for another topic of its course is still due", async () => {
+  const tutor = script({ say: "A mirror sends it back.", ask: { ...w.Q3, topics: ["t1"] } });
+  await using app = await open({ day: tue5, events: w.optics(tue5), tutor });
+  await shows(app, "Due since", ".sr em");
+  await press(app, "Meta", "k");
+  await app.page.keyboard.type("plane mirror");
+  await shows(app, "Reflection", ".fr.sel");
+  await press(app, "Enter");
+  await send(app, "how does a mirror work?");
+  await shows(app, "A mirror sends it back.", ".say");
+  await settled(app);
+  await shows(app, "Due since", ".sr em");
 });
 
 test("J9 two exams a day apart: he moves one, is away ten days, and is asked about both", async () => {
@@ -869,6 +902,7 @@ test("J11 a damaged record is never written to, and the last good copy opens", a
   await app.start(wed6);
   const line = "Your record is damaged. The copy from 5 January is good. Open it?";
   await shows(app, line, ".under1");
+  assert.equal(await app.page.$(".drop"), null, "nor is a course asked for");
   await app.quit();
   assert(fs.readFileSync(file).equals(bytes), "the damaged file is as it was");
   await app.start(wed6);
@@ -880,6 +914,32 @@ test("J11 a damaged record is never written to, and the last good copy opens", a
   const aside = fs.readdirSync(app.data).filter((f) => /damaged-\d+$/.test(f));
   assert.equal(aside.length, 1);
   assert(fs.readFileSync(join(app.data, aside[0]!)).equals(bytes));
+});
+
+test("the exam he writes about stays chosen while a reply comes, and goes with his words", async () => {
+  const event = w.algebra(folder) as Event & { kind: "course" };
+  const exam = (title: string, day: Day) => ({ title, options: [day], topics: ["rank"] });
+  event.body.map.sittings = { a: exam("Midterm", "2027-01-20"), b: exam("Final", "2027-02-20") };
+  const held = Promise.withResolvers<void>();
+  const about: string[] = [];
+  const tutor: Tutor = async ({ text }) => {
+    about.push(text.slice(text.lastIndexOf("New from him:")));
+    if (about.length === 1) await held.promise;
+    return { reply: { change: false, say: "Which of the two dates?" } };
+  };
+  await using app = await open({ day: tue5, events: [event], tutor });
+  await click(app, ".sc", "Linear");
+  await shows(app, "Midterm", ".line");
+  await send(app, "it is written");
+  await click(app, ".line", "Final");
+  await app.page.keyboard.type("it is on the 21st");
+  held.resolve();
+  await shows(app, "Which of the two dates?", ".under1");
+  await shows(app, "Final", ".line.on");
+  await press(app, "Enter");
+  await app.page.waitForFunction(() => !document.querySelector(".line.on"));
+  while (about.length < 2) await sleep(20);
+  assert.match(about[1]!, /Final/);
 });
 
 test("J11 he changes a course by typing: an exam, a merge, an undo, a course hidden", async () => {

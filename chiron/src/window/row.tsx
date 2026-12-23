@@ -27,6 +27,15 @@ export const Status = ({ of: { live, kind, reason } }: { of: Row }) =>
     </em>
   );
 
+const VERB = { turn: "Continue", due: "Review", new: "Start" };
+/** The way on: `enter` when Return takes it too. */
+export const Go = ({ of, enter }: { of: Row; enter?: boolean }) => (
+  <i className="go">
+    {VERB[of.kind]}
+    {enter ? <kbd>↩</kbd> : <Icon of="arrow" size={14} />}
+  </i>
+);
+
 /** `enter`: Return opens it. */
 export function Card({ of, enter }: { of: Row; enter?: boolean }) {
   const { today } = useStore();
@@ -40,7 +49,7 @@ export function Card({ of, enter }: { of: Row; enter?: boolean }) {
         <span>{of.course}</span>
       </span>
       <Status of={of} />
-      <kbd>↩</kbd>
+      {enter && <Go of={of} enter />}
     </button>
   );
 }

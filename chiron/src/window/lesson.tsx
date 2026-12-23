@@ -4,7 +4,7 @@ import { Component, createRef, memo, type ReactNode } from "react";
 import type { His, Page, Turn as TurnOf } from "../api.ts";
 import { Box, dispute } from "./box.tsx";
 import { Icon } from "./icons.tsx";
-import { ink, useKey } from "./keys.ts";
+import { ink, KEY, useKey } from "./keys.ts";
 import { Photos } from "./photos.tsx";
 import { Prose } from "./prose.tsx";
 import { Card } from "./row.tsx";
@@ -37,7 +37,7 @@ function Said({ page, his }: { page: string; his: His }) {
           type="button"
           className={`mk ${sign}`}
           data-tip="Disagree"
-          data-keys="⇧⌘M"
+          data-keys={KEY.doubt}
           onClick={() => dispute(page, his.id)}
         >
           <Icon of={sign} size={14} />

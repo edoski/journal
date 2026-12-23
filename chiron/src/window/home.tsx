@@ -38,7 +38,8 @@ export function useDesk(onward?: () => unknown) {
   });
   // A question stays above the box while he answers it.
   const moved = useEffectEvent((e: KeyboardEvent) => {
-    if (!e.metaKey && !e.ctrlKey && e.key !== "Shift" && !say.trimEnd().endsWith("?")) readNote();
+    if (state.showing || e.metaKey || e.ctrlKey || e.key === "Shift") return;
+    if (!say.trimEnd().endsWith("?")) readNote();
   });
   useEffect(() => {
     const heard = (e: KeyboardEvent) => moved(e);
@@ -91,7 +92,7 @@ export function Home() {
   const { notice, next, courses } = today;
   const rows = today.rows.length || !next ? today.rows : [next];
   const at = Math.min(sel, rows.length - 1);
-  const none = !courses.length && notice?.over !== false; // nor is one being read
+  const none = !courses.length && (!notice || notice.over); // nor is one being read, or the record damaged
   const { lines, open } = useDesk(
     rows.length ? () => go(rows[at]!.page) : none ? () => folder() : undefined,
   );

@@ -33,7 +33,7 @@ function line(e: Event, rows: readonly Event[]): string {
   if (e.kind === "hint") return `[${short(e.id)}] he pressed Hint`;
   if (e.kind === "said") {
     const { sure, asks, about } = e.body;
-    const how = asks ? " (only asks)" : sure ? ` (${sure})` : "";
+    const how = asks === true ? " (only asks)" : sure ? ` (${sure})` : "";
     const mean = rows.find(
       (r): r is Replied => r.kind === "reply" && (r.id === about || r.body.to.includes(about!)),
     );

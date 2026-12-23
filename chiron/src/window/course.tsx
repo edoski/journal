@@ -8,11 +8,10 @@ import { useDesk } from "./home.tsx";
 import { Icon } from "./icons.tsx";
 import { caret, ink, useKey } from "./keys.ts";
 import { Prose } from "./prose.tsx";
-import { Status, Tile } from "./row.tsx";
+import { Go, Status, Tile } from "./row.tsx";
 import { go, useStore } from "./store.ts";
 
 const WHOLE = -1;
-const VERB = { turn: "Continue", due: "Review", new: "Start" };
 
 export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
   const { is, facts, now, exams, short, arcs, topics } = course;
@@ -22,7 +21,7 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
   );
   const arc = Math.min(picked, arcs.length - 1); // he may just have left out all of the last one
   const [look, setLook] = useState<PageId>();
-  const [on, writeOn] = useState<string>(); // the exam he clicked, when there is more than one
+  const [on, writeOn] = useState<string>(); // the exam he clicked
   const { folded, side } = useStore();
   const width = Math.min(1120, innerWidth - (folded ? 0 : side) - 96) - 392;
 
@@ -38,7 +37,10 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
   const show = (to: number) => {
     if (to === arc || to < WHOLE || to >= arcs.length) return;
     // Topics on both pictures glide to their new place; the rest fades.
-    const moved = document.startViewTransition(() => flushSync(() => setArc(to)));
+    const moved = document.startViewTransition(() => {
+      flushSync(() => setArc(to));
+      document.querySelector(".ar.on")!.scrollIntoView({ block: "nearest" });
+    });
     moved.ready.catch(() => {}); // his next key came before it began
   };
   const point = (e: { target: EventTarget }) =>
@@ -46,7 +48,6 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
   useKey("up", () => (ink()?.value ? false : show(arc - 1)));
   useKey("down", () => (ink()?.value ? false : show(arc + 1)));
   useKey("leave", () => (on ? writeOn(undefined) : false));
-  useEffect(() => writeOn(undefined), [course.turns.length]); // it is sent
   const owed = !course.trouble && course.turns.at(-1)?.say === "";
   useEffect(() => {
     if (owed) window.chiron.open(course.page); // he left while it was still unanswered
@@ -57,12 +58,14 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
     pane.current!.querySelector<HTMLElement>(`.mn[data-page="${page}"]`);
   useLayoutEffect(() => {
     if (whole) return;
-    // Titles wrap to one line or two, so the links are measured once the words stand.
+    // Titles wrap, so the links and the height are measured once the words stand.
     for (const path of pane.current!.querySelectorAll<SVGPathElement>("path[data-from]")) {
       const { from, to } = path.dataset as Record<string, PageId>;
       const [a, b] = [at.get(from!)!, at.get(to!)!];
       path.setAttribute("d", drop({ x: a.x, y: a.y + node(from)!.offsetHeight }, b));
     }
+    const ends = [...at.keys()].map((page) => at.get(page)!.y + node(page)!.offsetHeight);
+    pane.current!.style.height = `${Math.max(...ends)}px`;
   });
   useLayoutEffect(() => {
     if (topic) node(topic)?.scrollIntoView({ block: "nearest" });
@@ -70,8 +73,7 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
 
   const state = new Map(topics.map((t) => [t.page, t.state]));
   const kind = (t: Topic) =>
-    (t.here ? " here" : "") +
-    (t.state ? "" : t.needs.every((n) => state.get(n) !== 0) ? " ready" : " far");
+    (t.here ? " here" : "") + (t.state || t.needs.every((n) => state.get(n) !== 0) ? "" : " far");
   const dot = (t: Pick<Topic, "state" | "here">) => `pt s${t.state}${t.here ? " here" : ""}`;
   const dots = [...at.values()];
   const solid = (ts: Topic[]) => `${ts.filter((t) => t.state === 2).length} of ${ts.length}`;
@@ -96,7 +98,7 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
                   className={`line${exam === on ? " on" : ""}`}
                   key={exam}
                   onClick={() => {
-                    if (exams.length > 1) writeOn(exam);
+                    writeOn(exam);
                     caret();
                   }}
                 >
@@ -111,7 +113,7 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
           </div>
           {short.map((text) => (
             <div className="short" key={text}>
-              <Icon of="warn" />
+              <Icon of="warn" size={14} />
               <span>
                 <Prose md={text} inline />
               </span>
@@ -125,10 +127,7 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
                 </b>
                 <Status of={now} />
               </span>
-              <i className="go">
-                {VERB[now.kind]}
-                {open ? <kbd>↩</kbd> : <Icon of="arrow" size={14} />}
-              </i>
+              <Go of={now} enter={open} />
             </button>
           )}
           <div className="cols">
@@ -182,7 +181,7 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
                   ))}
                 </span>
               </div>
-              <div className="pane" ref={pane} style={{ height: tall }}>
+              <div className="pane" ref={pane} style={{ width, height: whole ? tall : undefined }}>
                 <svg className="ln" width={width} height={tall} key={arc} aria-hidden="true">
                   {shown.flatMap((t) =>
                     t.needs
@@ -231,7 +230,7 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
       </div>
       <div className="foot">
         {lines}
-        <Box on={on} />
+        <Box on={on} sent={() => writeOn(undefined)} />
       </div>
     </>
   );

@@ -62,14 +62,21 @@ export const KEYS: [string, [string, Act | undefined, string][]][] = [
 const ACTS = new Map(
   KEYS.flatMap(([, all]) => all.map(([keys, act]) => [keys.toLowerCase(), act] as const)),
 );
+/** The keys of each act, for the sign that does the same. */
+export const KEY = Object.fromEntries(
+  KEYS.flatMap(([, all]) => all.map(([keys, act]) => [act, keys])),
+) as Record<Act, string>;
+const ANYWHERE = new Set(KEYS[0]![1].map(([, act]) => act));
 /** As he reads them on a keyboard. */
 export const keycap = (keys: string) => keys.replace("⎋", "Esc").replace("-", "–");
 /** Return false to pass the key on: to an older answer, then to the browser. */
 type Answer = (n: number) => unknown;
 
-const answers: [Act, Answer][] = [];
+/** What is over everything: the finder or the sheet. The screen behind it rests, and so do its keys. */
+const over = () => !!document.querySelector("dialog");
+const answers: [Act, Answer, over: boolean][] = [];
 const bind = (act: Act, answer: Answer) => {
-  const own: [Act, Answer] = [act, answer];
+  const own: (typeof answers)[number] = [act, answer, over()];
   answers.push(own);
   return () => void answers.splice(answers.indexOf(own), 1);
 };
@@ -102,11 +109,13 @@ function press(e: KeyboardEvent) {
     .join("");
   const digit = held === "⌘" && /^[1-9]$/.test(key);
   const act = ACTS.get(held + (digit ? "1-9" : key));
-  if (act && answers.toReversed().some(([a, f]) => a === act && f(Number(key)) !== false))
-    return e.preventDefault();
+  const on = over();
+  const heard = ([a, f, above]: (typeof answers)[number]) =>
+    a === act && (above === on || ANYWHERE.has(a)) && f(Number(key)) !== false;
+  if (act && answers.toReversed().some(heard)) return e.preventDefault();
   // Typing anywhere goes to the box, and to the finder where there is none.
   const types = e.key.length === 1 && !e.ctrlKey && (!e.metaKey || key === "v");
-  if (!types || field()) return;
+  if (!types || on || field()) return;
   if (!ink()) flushSync(() => answers.find(([a]) => a === "find")?.[1](0));
   else caret();
 }
@@ -114,9 +123,15 @@ function press(e: KeyboardEvent) {
 export function listen(base: Partial<Record<Act, Answer>>) {
   for (const [act, answer] of Object.entries(base)) bind(act as Act, answer);
   addEventListener("keydown", press);
-  const holding = (e: Event) =>
-    document.body.classList.toggle("cmd", !!(e as KeyboardEvent).metaKey);
-  for (const type of ["keydown", "keyup", "blur"]) addEventListener(type, holding);
+  // The rows of Today show their numbers once ⌘ is held, not at every ⌘C.
+  let hold = 0;
+  const holding = ({ type, key }: Event & { key?: string }) => {
+    clearTimeout(hold);
+    const { classList } = document.body;
+    if (type !== "keydown" || key !== "Meta") return classList.remove("cmd");
+    hold = window.setTimeout(() => classList.add("cmd"), 300);
+  };
+  for (const type of ["keydown", "keyup", "blur"]) addEventListener(type, holding as () => void);
   // A button never takes the caret away, and a click on nothing gives it back.
   addEventListener("mousedown", (e) => {
     if ((e.target as Element).closest("button")) e.preventDefault();

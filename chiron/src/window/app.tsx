@@ -7,7 +7,7 @@ import { Course } from "./course.tsx";
 import { Find } from "./find.tsx";
 import { Home } from "./home.tsx";
 import { Icon, Press } from "./icons.tsx";
-import { listen } from "./keys.ts";
+import { KEY, listen } from "./keys.ts";
 import { Lesson } from "./lesson.tsx";
 import { Prose } from "./prose.tsx";
 import { Sheet } from "./sheet.tsx";
@@ -51,7 +51,7 @@ function App() {
         )}
       </header>
       <Side />
-      <Press className="fold" tip="Sidebar" keys="⌘B" onClick={fold}>
+      <Press className="fold" tip="Sidebar" keys={KEY.fold} onClick={fold}>
         <Icon of="fold" />
       </Press>
       {showing === "find" ? <Find /> : showing && <Sheet />}

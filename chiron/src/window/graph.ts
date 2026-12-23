@@ -19,7 +19,7 @@ function depths(ts: Topic[]) {
 /** One arc: layers top to bottom, each topic under what it rests on. `at` is its top middle. */
 export function arcLayout(ts: Topic[], width: number, height: number) {
   const deep = depths(ts);
-  const most = Math.max(2, Math.floor(width / 220));
+  const most = clamp(1, Math.floor(width / 165), 3);
   const layers = Map.groupBy(ts, (t) => deep.get(t.page)!);
   const lines = [...layers]
     .sort(([a], [b]) => a - b)
