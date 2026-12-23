@@ -1,5 +1,5 @@
 // What the window shows, as finished text. An answer, a stored question or a question's topics never leave here.
-import type { Course, His, Hit, Page, PageId, Today, Turn } from "../api.ts";
+import type { Course, His, Hit, Named, Page, PageId, Row, Today, Turn } from "../api.ts";
 import { ahead, arcs, finished, NEVER, nearest } from "./exam.ts";
 import type { Day, Event, Course as Map_, Record_, Sitting } from "./log.ts";
 import type { Page as Read } from "./page.ts";
@@ -95,7 +95,7 @@ function look(events: readonly Event[], day: Day) {
     return date && sure(x.course, date) && date <= back(x)! ? date : undefined;
   };
   const reason = (x: Item) => {
-    if (x.page.begun) return "Stopped halfway";
+    if (x.page.begun) return "Your turn";
     if (x.why === "look") return "Last look";
     if (x.why !== "review") return "New today";
     const due = x.dawn.due!; // as this morning found it: he may since have asked not to count that answer
@@ -104,13 +104,42 @@ function look(events: readonly Event[], day: Day) {
   };
   // One row a course: finishing it shows that course's next.
   const list = [...Map.groupBy(all.today, (x) => x.course).values()].map(([x]) => x!);
-  return { ...all, list, title, back, sure, exam, reason };
+  /** `next`: it is not on today's list, but he can go on with it. */
+  const row = (x: Item, { busy }: Now): Row => ({
+    page: x.key,
+    course: title(x.course),
+    title: x.title,
+    reason: x.why ? reason(x) : "Next",
+    kind: x.page.begun ? "turn" : x.why === "review" || x.why === "look" ? "due" : "new",
+    live: busy.has(x.key) || undefined,
+  });
+  /** Its topics: how many he can do alone, is learning, and has in all. */
+  const tally = (course: string) => {
+    const own = all.all.filter((x) => x.course === course && !x.out);
+    const are = (state: Item["now"]["state"]) => own.filter((x) => x.now.state === state).length;
+    return { solid: are("solid"), learning: are("shaky"), all: own.length };
+  };
+  const named = (id: string): Named => {
+    const c = all.maps.get(id)!;
+    const [exam] = nearest(c, day);
+    const n = tally(id);
+    return {
+      id,
+      title: c.title,
+      tile: tile(c.title),
+      count: `${n.solid} of ${n.all}`,
+      ring: [n.solid / (n.all || 1), (n.solid + n.learning) / (n.all || 1)],
+      ...(exam && exam.date < NEVER && { exam: short(exam.date) + (exam.confirmed ? "" : "?") }),
+      ...(finished(c) && { finished: true as const }),
+    };
+  };
+  return { ...all, list, title, back, sure, exam, reason, row, tally, named };
 }
 
 export function mark(a: Attempt): NonNullable<His["mark"]> {
   const all = a.results.map((r) => r.result);
   if (all.every((r) => r === "right"))
-    return { text: a.helped ? "Right, with a hint" : a.guess ? "Right, a guess" : "Right" };
+    return { text: a.helped ? "Right, with help" : a.guess ? "Right, a guess" : "Right" };
   const at = a.where && a.text.includes(a.where) ? { at: a.where } : {};
   if (!all.includes("wrong")) return { text: "Partly", ...at };
   return { text: a.sure ? "Not yet, and you were sure" : "Not yet", miss: true, ...at };
@@ -120,9 +149,10 @@ export function mark(a: Attempt): NonNullable<His["mark"]> {
 function turns(p: Read, marks: readonly Attempt[], to?: readonly string[], words?: Words) {
   const of = new Map(marks.map((a) => [a.id, mark(a)]));
   const waiting = new Map(p.rows.flatMap((e) => (e.kind === "said" ? [[e.id, e] as const] : [])));
-  const his = ({ id, body: { text, photos } }: Event & { kind: "said" }): His => ({
+  const his = ({ id, body: { text, photos, asks } }: Event & { kind: "said" }): His => ({
     id,
     text,
+    ...(asks && { asks: true }),
     ...(photos && { photos }),
     ...(of.has(id) && { mark: of.get(id) }),
   });
@@ -182,36 +212,25 @@ export function todayView(events: readonly Event[], day: Day, x: Now): Today {
     .sort((a, b) => v.back(a)!.localeCompare(v.back(b)!));
   const open = [...v.maps]
     .filter(([, c]) => !c.archived)
-    .map(([id, c]) => ({ id, c, exam: nearest(c, day)[0] }))
-    .sort((a, b) => (a.exam?.date ?? NEVER).localeCompare(b.exam?.date ?? NEVER));
+    .map(([id, c]) => ({ id, date: nearest(c, day)[0]?.date ?? NEVER }))
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map(({ id }) => v.named(id));
   const [one, ...more] = taught.filter((i) => v.back(i) === plus(day, 1) && !v.exam(i));
   const next = v.list.length ? undefined : onward(v, events.at(-1)?.course);
   const [ask] = v.exams.asks;
   const over = ask && examOf(v.maps.get(ask.course)!, ask.sitting);
   return {
+    date: full(day),
     heading:
       v.list.length || x.notice?.act
         ? "What are we studying today?"
         : open.length
           ? "That’s today."
           : "No courses yet.",
-    rows: v.list.map((i) => ({
-      page: i.key,
-      course: v.title(i.course),
-      title: i.title,
-      reason: v.reason(i),
-      started: i.page.begun,
-      live: x.busy.has(i.key) || undefined,
-    })),
+    rows: v.list.map((i) => v.row(i, x)),
     waiting: taught.map((i) => ({ page: i.key, title: i.title, back: short(v.back(i)!) })),
-    courses: open.map(({ id, c, exam }) => ({
-      id,
-      title: c.title,
-      tile: tile(c.title),
-      ...(exam && exam.date < NEVER && { exam: short(exam.date) + (exam.confirmed ? "" : "?") }),
-      ...(finished(c) && { finished: true as const }),
-    })),
-    next: next && { page: next.key, title: next.title },
+    courses: [...open.filter((c) => !c.finished), ...open.filter((c) => c.finished)],
+    next: next && v.row(next, x),
     after:
       one && !v.list.length
         ? `Tomorrow: ${more.length ? `${more.length + 1} reviews` : review(v.title(one.course))}.`
@@ -252,9 +271,7 @@ export function pageView(events: readonly Event[], day: Day, page: PageId, x: No
     },
     canHint: !!q && !to,
     closed: closed ? { back: comes || undefined } : undefined,
-    next: next
-      ? { page: next.key, title: next.why === "review" ? review(v.title(next.course)) : next.title }
-      : undefined,
+    next: next ? v.row(next, x) : undefined,
     ...x.draft(page),
     trouble: x.trouble(page),
   };
@@ -271,15 +288,22 @@ export function courseView(events: readonly Event[], day: Day, id: string, x: No
     if (v.exam(i)) return "Not due before the exam";
     return v.items.includes(i) && v.back(i) ? `Back ${long(v.back(i)!)}` : undefined;
   };
+  const n = v.tally(id);
+  const next = here ?? onward(v, id);
   return {
-    title: map.title,
+    is: v.named(id),
+    facts: [
+      n.solid ? `${n.solid} of ${n.all} topics solid` : `${n.all} topic${n.all === 1 ? "" : "s"}`,
+      ...(n.learning ? [`${n.learning} learning`] : []),
+    ],
+    now: next?.course === id ? v.row(next, x) : undefined,
     exams: examLines(map, day),
     short: v.exams.short
       .filter((s) => s.course === id)
       .map(({ topics, date }) => {
-        const n = `${topics.length} topic${topics.length > 1 ? "s" : ""}`;
+        const many = `${topics.length} topic${topics.length > 1 ? "s" : ""}`;
         const maybe = v.sure(id, date) ? "" : ", if it is then";
-        return `At this pace ${n} won’t fit before ${long(date)}${maybe}: ${list(topics)}.`;
+        return `At this pace ${many} won’t fit before ${long(date)}${maybe}: ${list(topics)}.`;
       }),
     ...desk(v, day, id, x),
     arcs: parts.map((c) => c.title),

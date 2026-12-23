@@ -2,21 +2,68 @@
 import { useEffect, useEffectEvent } from "react";
 import { flushSync } from "react-dom";
 
-const KEYS = {
-  "⌘k": "find",
-  "⌘n": "new",
-  "⌘b": "fold",
-  "⌘1-9": "row", // the sidebar's rows, numbered while ⌘ is held
-  "↩": "send", // with nothing written: the action shown on screen
-  "⌥↩": "guess",
-  "⌘↩": "sure",
-  "⇧⌘h": "hint",
-  "⇧⌘p": "photo",
-  "↑": "up",
-  "↓": "down",
-  "⎋": "leave", // closes the finder or the menu, stops the tutor, else goes Home
-} as const;
-type Act = (typeof KEYS)[keyof typeof KEYS];
+type Act =
+  | "new"
+  | "find"
+  | "row"
+  | "fold"
+  | "keys"
+  | "up"
+  | "down"
+  | "send"
+  | "leave"
+  | "guess"
+  | "sure"
+  | "more"
+  | "less"
+  | "asks"
+  | "hint"
+  | "show"
+  | "photo"
+  | "doubt";
+/** As the sheet lists them. One without an act is the box's own. */
+export const KEYS: [string, [string, Act | undefined, string][]][] = [
+  [
+    "Anywhere",
+    [
+      ["⌘N", "new", "Home"],
+      ["⌘K", "find", "Search"],
+      ["⌘1-9", "row", "Open a row of Today"],
+      ["⌘B", "fold", "Show or hide the sidebar"],
+      ["⌘/", "keys", "These shortcuts"],
+    ],
+  ],
+  [
+    "On Home and in a course",
+    [
+      ["↑", "up", "The row or arc above"],
+      ["↓", "down", "The row or arc below"],
+      ["↩", "send", "Do what the line with ↩ says"],
+    ],
+  ],
+  [
+    "In a lesson",
+    [
+      ["↩", "send", "Send"],
+      ["⇧↩", undefined, "New line"],
+      ["⌘↩", "sure", "Send, sure of it"],
+      ["⌥↩", "guess", "Send as a guess"],
+      ["⌥↑", "more", "More sure"],
+      ["⌥↓", "less", "Less sure"],
+      ["⇧⌘A", "asks", "Answer, or only ask"],
+      ["⇧⌘H", "hint", "Hint"],
+      ["⇧⌘S", "show", "Show me how"],
+      ["⇧⌘P", "photo", "Photo of your working"],
+      ["⇧⌘M", "doubt", "Disagree with the last mark"],
+      ["⎋", "leave", "Stop the tutor, else go Home"],
+    ],
+  ],
+];
+const ACTS = new Map(
+  KEYS.flatMap(([, all]) => all.map(([keys, act]) => [keys.toLowerCase(), act] as const)),
+);
+/** As he reads them on a keyboard. */
+export const keycap = (keys: string) => keys.replace("⎋", "Esc").replace("-", "–");
 /** Return false to pass the key on: to an older answer, then to the browser. */
 type Answer = (n: number) => unknown;
 
@@ -41,20 +88,20 @@ const field = () => document.activeElement?.matches("input, textarea");
 function press(e: KeyboardEvent) {
   if (e.isComposing) return;
   const key = NAMES[e.key] ?? e.key.toLowerCase();
-  // The menu, or a photo shown large.
-  const over = document.querySelector<HTMLElement>(":popover-open:not([hidden])");
-  if (over && (key === "⎋" || over.id !== "menu")) {
-    over.hidePopover(); // any key puts the photo away
+  const photo = document.querySelector<HTMLElement>(":popover-open");
+  if (photo) {
+    photo.hidePopover(); // any key puts it away
     return e.preventDefault();
   }
   // A button reached with Tab keeps its own Return and Space.
   if (document.activeElement?.matches("button") ? /[↩ ]/.test(key) : key === "↩" && e.repeat)
     return;
-  const held = [e.ctrlKey && "⌃", e.altKey && "⌥", e.shiftKey && "⇧", e.metaKey && "⌘"]
+  const shift = e.shiftKey && key !== "/"; // some keyboards have it above the 7
+  const held = [e.ctrlKey && "⌃", e.altKey && "⌥", shift && "⇧", e.metaKey && "⌘"]
     .filter(Boolean)
     .join("");
   const digit = held === "⌘" && /^[1-9]$/.test(key);
-  const act = KEYS[(held + (digit ? "1-9" : key)) as keyof typeof KEYS];
+  const act = ACTS.get(held + (digit ? "1-9" : key));
   if (act && answers.toReversed().some(([a, f]) => a === act && f(Number(key)) !== false))
     return e.preventDefault();
   // Typing anywhere goes to the box, and to the finder where there is none.

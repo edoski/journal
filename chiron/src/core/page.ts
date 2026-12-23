@@ -89,6 +89,7 @@ export function page(rows: readonly Event[]): Page {
     if (e.kind === "said") {
       on.set(e.id, e.body.on);
       unfold(e.body.on);
+      if (e.body.asks === "how") help();
     } else if (e.kind === "hint") {
       presses.add(e.id);
       unfold(e.body.on);

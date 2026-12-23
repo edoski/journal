@@ -3,9 +3,11 @@
 import { Component, createRef, memo, type ReactNode } from "react";
 import type { His, Page, Turn as TurnOf } from "../api.ts";
 import { Box, dispute } from "./box.tsx";
+import { Icon } from "./icons.tsx";
 import { ink, useKey } from "./keys.ts";
 import { Photos } from "./photos.tsx";
 import { Prose } from "./prose.tsx";
+import { Card } from "./row.tsx";
 import { go, useStore } from "./store.ts";
 
 const TOP = 96; // where a turn starts, below the bar
@@ -17,8 +19,9 @@ function Said({ page, his }: { page: string; his: His }) {
   const from = mark?.at ? text.indexOf(mark.at) : -1;
   const to = from + (mark?.at?.length ?? 0);
   const [, word, rest] = /^([^,]*)(.*)$/.exec(mark?.text ?? "")!;
+  const sign = mark?.miss ? "wrong" : word === "Partly" ? "partly" : "right";
   return (
-    <div className={`u${text ? "" : " bare"}`} data-k={his.id}>
+    <div className={`u${text ? "" : " bare"}${his.asks ? " asks" : ""}`} data-k={his.id}>
       <Photos ids={his.photos ?? []} />
       {from < 0 ? (
         text
@@ -30,8 +33,15 @@ function Said({ page, his }: { page: string; his: His }) {
         </>
       )}
       {mark && (
-        <button type="button" className="mk" onClick={() => dispute(page, his.id)}>
-          <span className={mark.miss && "not"}>{word}</span>
+        <button
+          type="button"
+          className={`mk ${sign}`}
+          data-tip="Disagree"
+          data-keys="⇧⌘M"
+          onClick={() => dispute(page, his.id)}
+        >
+          <Icon of={sign} size={14} />
+          <span>{word}</span>
           {rest}
         </button>
       )}
@@ -41,7 +51,10 @@ function Said({ page, his }: { page: string; his: His }) {
 
 const Hint = ({ md, k, half }: { md: string; k: string; half?: boolean }) => (
   <div className="h t" data-k={k}>
-    <span>Hint</span>
+    <span>
+      <Icon of="bulb" size={14} />
+      Hint
+    </span>
     <Prose md={md} inline half={half} />
   </div>
 );
@@ -260,6 +273,8 @@ export function Lesson({ page }: { page: Page }) {
     if (closed) return void onward();
   });
   useKey("leave", () => (live || hinting ? void window.chiron.stop(id) : false));
+  const last = page.turns.flatMap((t) => t.his).findLast((his) => his.mark);
+  useKey("doubt", () => (last ? dispute(id, last.id) : false));
 
   return (
     <Scroll
@@ -301,26 +316,28 @@ export function Lesson({ page }: { page: Page }) {
             data-k="trouble"
             onClick={() => window.chiron.retry(id)}
           >
-            {trouble}
+            <Icon of="warn" />
+            <span>{trouble}</span>
           </button>
         )}
         {closed && (
           <>
             {closed.back && (
               <p className="back" data-k="back">
+                <Icon of="due" />
                 {closed.back}
               </p>
             )}
-            <button type="button" className="nx" data-k="next" onClick={onward}>
+            <div className="nx" data-k="next">
               {next ? (
-                <>
-                  Next: <Prose md={next.title} inline />
-                </>
+                <Card of={next} enter />
               ) : (
-                "Today"
+                <button type="button" onClick={onward}>
+                  Back to Home
+                  <kbd>↩</kbd>
+                </button>
               )}
-              <kbd>↩</kbd>
-            </button>
+            </div>
           </>
         )}
       </section>

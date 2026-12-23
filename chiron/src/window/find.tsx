@@ -20,7 +20,7 @@ export function Find() {
   }, [asked]);
 
   const list = asked ? [...hits, { title: "", fact: "", page: "" }] : hits;
-  const close = () => set({ finding: false });
+  const close = () => set({ showing: undefined });
   const pick = (hit?: Hit) => {
     if (!hit) return;
     if (hit.page) return go(hit.page);
@@ -37,7 +37,7 @@ export function Find() {
   return (
     <>
       <button type="button" className="veil" aria-label="Close" tabIndex={-1} onClick={close} />
-      <div className="finder">
+      <div className="over finder">
         <input
           // biome-ignore lint/a11y/noAutofocus: it opens to be typed in
           autoFocus

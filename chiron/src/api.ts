@@ -7,8 +7,8 @@ export interface Row {
   page: PageId;
   course: string;
   title: string; // md
-  reason: string; // one status: "Due today", "New today", "Stopped halfway"
-  started: boolean;
+  reason: string; // one status: "Due today", "New today", "Your turn"
+  kind: "turn" | "due" | "new"; // the sign beside it
   live?: true; // the tutor is writing there: a dot in place of the reason
 }
 interface Waiting {
@@ -16,10 +16,12 @@ interface Waiting {
   title: string; // md
   back: string; // "11 Nov"
 }
-interface Named {
+export interface Named {
   id: string;
   title: string;
   tile: string; // two letters
+  count: string; // "12 of 40": the topics he can do alone
+  ring: [number, number]; // of the way round, from 0 to 1: those, and with them the ones he is learning
   exam?: string; // "8 Feb", or "8 Feb?" until he confirms it
   finished?: true; // every exam of it is passed
 }
@@ -32,11 +34,12 @@ export interface Notice {
   over?: boolean; // it has ended: this goes once he has moved on, or with Escape
 }
 export interface Today extends Desk {
+  date: string; // "Monday 4 January"
   heading: string;
   rows: Row[]; // one per course: what needs him now, in order
   waiting: Waiting[]; // everything taught that is not due, soonest first
   courses: Named[]; // the nearest exam first
-  next?: { page: PageId; title: string }; // the list is done: what he can go on with
+  next?: Row; // the list is done: what he can go on with
   after?: string; // "Tomorrow: a Linear Algebra review."
   asks?: string; // about an exam whose day has passed: Home's box answers it
   notice?: Notice;
@@ -45,6 +48,7 @@ export interface His {
   id: string;
   text: string; // plain, exactly as he typed it; empty when he sent only photos
   photos?: string[]; // ids
+  asks?: true; // it is never marked
   mark?: { text: string; miss?: true; at?: string }; // "Right, a guess"; at: his characters to underline
 }
 /** What he sent and the reply it got. The tutor is writing while `live`. */
@@ -73,7 +77,7 @@ export interface Page extends Desk {
   open?: { text: string; stamp?: string; hint?: string; hinting?: string }; // all but stamp: md
   canHint: boolean;
   closed?: { back?: string }; // finished for today: "This comes back on Tuesday 5 January."
-  next?: { page: PageId; title: string }; // after it closed
+  next?: Row; // after it closed
   moved?: string; // what he was writing on a topic now merged into this one: the box takes it in
   photos: string[]; // ids: added to the draft, and his until he sends
 }
@@ -87,7 +91,9 @@ export interface Topic {
   fact?: string; // "Back 11 November", "Due today", "Not due before the exam"
 }
 export interface Course extends Desk {
-  title: string;
+  is: Named;
+  facts: string[]; // "12 of 40 topics solid", "5 learning"
+  now?: Row; // what he does here next
   exams: string[]; // a line each: "Exam 8 or 22 February, not confirmed"; "No exam date" when there is none
   short: string[]; // md: "At this pace 3 topics won’t fit before 8 February: …"
   arcs: string[]; // titles, in study order
@@ -99,6 +105,11 @@ export interface Hit {
   page: PageId;
 }
 
+export interface How {
+  sure?: "guess" | "sure";
+  asks?: true | "how";
+  about?: string;
+}
 export interface Chiron {
   today(): Promise<Today>;
   page(page: PageId): Promise<Page>;
@@ -109,14 +120,10 @@ export interface Chiron {
   open(page: PageId): Promise<void>;
   /**
    * Resolves once his words are on disk, with the photos in the draft. The same id twice is one message.
-   * `about`: the message whose mark he disputes, or, of a course's exam lines, the one he wrote on.
+   * `asks`: he only asks, so it is never marked; "how": he is shown, so his next answer had help. `about`: the message whose mark he disputes, or, of a course's
+   * exam lines, the one he wrote on.
    */
-  say(
-    id: string,
-    page: PageId,
-    text: string,
-    how?: { sure?: "guess" | "sure"; about?: string },
-  ): Promise<void>;
+  say(id: string, page: PageId, text: string, how?: How): Promise<void>;
   hint(page: PageId): Promise<void>;
   stop(page: PageId): Promise<void>;
   retry(page: PageId): Promise<void>;
@@ -132,7 +139,7 @@ export interface Chiron {
   heed(how: "act" | "stop" | "away", id?: string): Promise<void>;
 
   onChanged(then: () => void): () => void; // the record changed, or a reply grew: read again
-  onMenu(then: (item: "new" | "find" | "fold") => void): () => void;
+  onMenu(then: (item: "new" | "find" | "fold" | "keys") => void): () => void;
 }
 declare global {
   interface Window {

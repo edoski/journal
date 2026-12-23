@@ -1,14 +1,15 @@
-// Where he writes, at the foot of a lesson and on Home. His words stay here until they are on disk.
+// Where he writes: at the foot of a lesson and of a course, and on Home. His words stay here until they are on disk.
 import { useLayoutEffect, useRef, useState } from "react";
-import type { PageId } from "../api.ts";
-import { Icon } from "./icons.tsx";
+import type { How, PageId } from "../api.ts";
+import { Bars, Icon, Press } from "./icons.tsx";
 import { caret, ink, useKey } from "./keys.ts";
 import { Photos } from "./photos.tsx";
 import { away, here, set, useStore } from "./store.ts";
 
-type How = { sure?: "guess" | "sure"; about?: string };
 interface Writing {
   text: string;
+  sure?: How["sure"];
+  asks?: true; // he only asks: it goes back to an answer once he has sent it
   about?: string; // the message whose mark he disputes
   sent?: { id: string; text: string; how: How; on: boolean }; // on: it is on its way to disk
 }
@@ -56,20 +57,25 @@ function tidy(box: HTMLTextAreaElement) {
   type(found[2]);
 }
 
+const LEVELS = ["guess", undefined, "sure"] as const;
+const SURE = ["A guess", "How sure are you?", "Sure of it"];
+
 /** `on`: what he clicked to write here, when it says more than the page does. */
 export function Box({ on }: { on?: string }) {
   const state = useStore();
   const { page: lesson, course, today } = state;
-  const { page, draft } = here(state);
+  const { page, draft, turns } = here(state);
   const box = useRef<HTMLTextAreaElement>(null);
   const [note, setNote] = useState("");
   const [coming, setComing] = useState(0); // photos on their way to disk
   const landed = useRef(Promise.resolve(true)); // whether all that came last were pictures
   const [w] = useState(() => written.get(page) ?? { text: draft }); // it never becomes another page's box
   const [typed, setTyped] = useState(!!w.text.trim());
+  const [{ sure, asks }, setMode] = useState<Pick<Writing, "sure" | "asks">>(w);
   const photos = lesson?.photos ?? [];
   const any = typed || !!photos.length;
-  const live = lesson?.turns.some((t) => t.live);
+  const live = turns.at(-1)?.live || lesson?.open?.hinting !== undefined;
+  const answers = !!lesson && !lesson.closed;
   const { chiron } = window;
 
   useLayoutEffect(() => {
@@ -109,24 +115,31 @@ export function Box({ on }: { on?: string }) {
   }
 
   function wrote(text: string, took?: true) {
+    if (course && text && !w.text) chiron.open(page); // Claude starts
     w.text = text;
     chiron.draft(page, text, took);
     setTyped(!!text.trim());
   }
-  async function send(sure?: How["sure"]) {
-    if (!any && !coming) return;
+  function mode(to: Pick<Writing, "sure" | "asks">) {
+    Object.assign(w, { sure: undefined, asks: undefined }, to);
+    setMode(to);
+  }
+  /** `more`: after what he has written. */
+  async function send(as: How = asks && answers ? { asks } : { sure }, more = "") {
+    if (!any && !coming && !more) return;
     if (coming && !(await landed.current)) return; // he meant to send it with the photo
     if (w.sent?.on) return;
     const { text } = w;
     const about = text.startsWith(DISPUTE) ? w.about : on;
-    const how = { ...(sure && { sure }), ...(about && { about }) };
+    const how = Object.fromEntries(Object.entries({ ...as, about }).filter(([, is]) => is)) as How;
     // The same words again are the same message: main may have kept them although its answer was lost.
-    const same = w.sent?.text === text && w.sent.how.sure === sure;
-    const sent = { id: same ? w.sent!.id : crypto.randomUUID(), text, how, on: true };
+    const words = [text.trim(), more].filter(Boolean).join("\n\n");
+    const same = w.sent?.text === words && JSON.stringify(w.sent.how) === JSON.stringify(how);
+    const sent = { id: same ? w.sent!.id : crypto.randomUUID(), text: words, how, on: true };
     w.sent = sent;
     away();
     try {
-      await chiron.say(sent.id, page, text.trim(), how);
+      await chiron.say(sent.id, page, words, how);
     } catch {
       sent.on = false;
       return setNote("Not saved. Return tries again.");
@@ -134,6 +147,7 @@ export function Box({ on }: { on?: string }) {
     w.sent = w.about = undefined;
     setNote("");
     set({ writing: false });
+    mode({});
     // Only what he sent leaves the box. Words typed since then stay.
     if (!w.text.startsWith(text)) return;
     w.text = w.text.slice(text.length);
@@ -145,20 +159,41 @@ export function Box({ on }: { on?: string }) {
     el.setSelectionRange(at, at);
     setTyped(!!w.text.trim());
   }
+  const level = LEVELS.indexOf(sure);
+  const step = (by: number) =>
+    answers && !asks ? mode({ sure: LEVELS[Math.max(0, Math.min(2, level + by))] }) : false;
+  const turn = () => (answers ? mode(asks ? {} : { asks: true }) : false);
   const hint = () => (lesson?.canHint ? void chiron.hint(page) : false);
-  useKey("send", () => (any || coming ? void send() : false)); // with nothing written, Return is the page's
-  useKey("guess", () => void send("guess"));
-  useKey("sure", () => void send("sure"));
+  const show = () => (lesson?.canHint ? void send({ asks: "how" }, "Show me how.") : false);
   const pick = () => (lesson ? door()!.click() : false);
+  const stop = () => void chiron.stop(page);
   const discard = (id: string) => {
     void chiron.discard(page, id);
     caret(); // the button he pressed goes with the photo
   };
+  useKey("send", () => (any || coming ? void send() : false)); // with nothing written, Return is the page's
+  useKey("guess", () => void send({ sure: "guess" }));
+  useKey("sure", () => void send({ sure: "sure" }));
+  useKey("more", () => step(1));
+  useKey("less", () => step(-1));
+  useKey("asks", turn);
   useKey("hint", hint);
+  useKey("show", show);
   useKey("photo", pick);
 
+  const wait = lesson?.canHint ? "tl" : "tl wait";
+  const place = !lesson
+    ? (on && `${on.split(":")[0]}: when is it, or what changed?`) ||
+      (course
+        ? "When is the exam, or what changed?"
+        : (today.asks ?? "Ask, or tell me what changed"))
+    : !answers
+      ? "Ask about this page"
+      : asks
+        ? "Ask anything. The question stays open."
+        : "Your answer";
   return (
-    <div className="comp">
+    <div className={`comp${lesson ? "" : " one"}`}>
       <Photos ids={photos} discard={discard} coming={!!coming} />
       <textarea
         id="ink"
@@ -166,15 +201,7 @@ export function Box({ on }: { on?: string }) {
         rows={1}
         spellCheck={false}
         autoComplete="off"
-        placeholder={
-          lesson
-            ? lesson.closed
-              ? "Ask about this page"
-              : "Your answer"
-            : course
-              ? "When is the exam, or what changed?"
-              : (today.asks ?? "Ask, or tell me what changed")
-        }
+        placeholder={place}
         onInput={(e) => {
           const el = e.currentTarget;
           const { inputType } = e.nativeEvent as InputEvent;
@@ -192,9 +219,9 @@ export function Box({ on }: { on?: string }) {
       <div className="tools">
         {lesson && (
           <>
-            <button type="button" className="tl" title="Photo  ⇧⌘P" onClick={pick}>
+            <Press tip="Photo of your working" keys="⇧⌘P" className="tl" onClick={pick}>
               <Icon of="photo" size={18} />
-            </button>
+            </Press>
             <input
               type="file"
               accept="image/*,.heic,.heif"
@@ -204,37 +231,65 @@ export function Box({ on }: { on?: string }) {
             />
           </>
         )}
-        {lesson && !lesson.closed && (
-          <button
-            type="button"
-            className={`tl${lesson.canHint ? "" : " wait"}`}
-            title="Hint  ⇧⌘H"
-            onClick={hint}
-          >
-            <Icon of="bulb" size={18} />
-          </button>
+        {answers && (
+          <>
+            <Press tip="Hint" keys="⇧⌘H" className={wait} onClick={hint}>
+              <Icon of="bulb" size={18} />
+            </Press>
+            <Press tip="Show me how" keys="⇧⌘S" className={wait} onClick={show}>
+              <Icon of="eye" size={18} />
+            </Press>
+          </>
         )}
         <span className="r">
           {note && <span>{note}</span>}
-          {lesson && !lesson.closed && (
-            <button
-              type="button"
-              className={`tl${any ? "" : " off"}`}
-              title="Send as a guess  ⌥↩"
-              onClick={() => send("guess")}
-            >
-              <Icon of="guess" size={18} />
-            </button>
+          {answers && (
+            <>
+              <Press
+                tip={SURE[level]!}
+                keys="⌥↑ ⌥↓"
+                className={`tl sure${sure ? " set" : ""}${asks ? " off" : ""}`}
+                onClick={() => mode({ sure: LEVELS[(level + 1) % 3] })}
+              >
+                {sure && <span>{SURE[level]}</span>}
+                <Bars lit={level + 1} />
+              </Press>
+              <span className="pair">
+                <Press
+                  tip="Answer"
+                  keys="⇧⌘A"
+                  className="tl"
+                  aria-pressed={!asks}
+                  onClick={() => asks && turn()}
+                >
+                  <Icon of="write" size={18} />
+                </Press>
+                <Press
+                  tip="Only ask. It is never marked"
+                  keys="⇧⌘A"
+                  className="tl"
+                  aria-pressed={!!asks}
+                  onClick={() => asks || turn()}
+                >
+                  <Icon of="ask" size={18} />
+                </Press>
+              </span>
+            </>
           )}
-          <button
-            type="button"
-            className={`send${any ? "" : " off"}`}
-            aria-label="Send"
-            title={lesson ? "Send  ↩    Sure of it  ⌘↩" : "Send  ↩"}
-            onClick={() => send()}
-          >
-            <Icon of="up" size={18} />
-          </button>
+          {live && !any ? (
+            <Press tip="Stop" keys="⎋" className="send" onClick={stop}>
+              <Icon of="stop" size={18} />
+            </Press>
+          ) : (
+            <Press
+              tip="Send"
+              keys="↩"
+              className={`send${any ? "" : " off"}`}
+              onClick={() => void send()}
+            >
+              <Icon of="up" size={18} />
+            </Press>
+          )}
         </span>
       </div>
     </div>

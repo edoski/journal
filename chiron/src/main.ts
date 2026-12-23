@@ -14,6 +14,7 @@ import {
   powerMonitor,
   protocol,
   type Rectangle,
+  session,
   shell,
 } from "electron";
 import type { Chiron, PageId } from "./api.ts";
@@ -231,7 +232,7 @@ function run() {
     made.loadFile(join(import.meta.dirname, "window/index.html"));
   }
 
-  const item = (label: string, key: string, name: "new" | "find" | "fold") => ({
+  const item = (label: string, key: string, name: "new" | "find" | "fold" | "keys") => ({
     label,
     accelerator: `Command+${key}`,
     click: () => (win ? tell("menu", name) : show()),
@@ -263,6 +264,7 @@ function run() {
             item("New", "N", "new"),
             item("Find", "K", "find"),
             item("Sidebar", "B", "fold"),
+            item("Keyboard Shortcuts", "/", "keys"),
             { type: "separator" },
             { role: "resetZoom" },
             { role: "zoomIn" },
@@ -290,6 +292,7 @@ function run() {
   app.on("second-instance", show);
   app.on("window-all-closed", () => {}); // a closed window stops no reply; the Dock opens it again
   app.on("will-quit", () => {
+    session.defaultSession.flushStorageData(); // what he folded, and how wide the sidebar is
     tutor.quit();
     reader.quit();
     record.copy();

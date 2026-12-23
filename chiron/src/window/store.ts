@@ -10,8 +10,7 @@ export interface State {
   held: Row[]; // the sidebar's list: it holds still while he is in a lesson
   visit: number; // grows each time he goes somewhere
   writing: boolean; // he is typing an answer, so everything else quiets. The box sets it
-  finding: boolean;
-  scope?: string; // the course the sidebar is filtered to
+  showing?: "find" | "keys"; // over everything
   sel: number; // the row Home offers
   seen: Record<PageId, string>; // the last reply he has read on Home and on each course's page
   side: number;
@@ -25,7 +24,6 @@ let state = {
   visit: 0,
   seen: {},
   writing: false,
-  finding: false,
   side: Number(localStorage.getItem("side")) || 256,
   folded: false,
 } as State; // the rest comes with the first read
@@ -84,10 +82,9 @@ export function away() {
 
 /** `topic`: the course's page opens on its arc. */
 export function go(page: PageId, topic?: PageId): Promise<void> {
-  const course = courseOf(page);
   if (page !== "home" || here(state).page !== "home") away(); // from Home to Home he stays
   readNote();
-  set({ finding: false, scope: state.scope === course ? course : undefined });
+  set({ showing: undefined });
   want = { page, topic };
   moved = true;
   if (page === "home" || page.includes("/")) chiron.open(page); // a course's own, once he writes there

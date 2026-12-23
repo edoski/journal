@@ -189,6 +189,17 @@ test("a fresh problem after a second miss starts clean; the missed one does not"
   v.mark(6, v.say(6, "1"), "right");
   assert.equal(v.all().at(-1)!.helped, true);
 });
+test("what he solves right after he was shown how is no proof; the one after it is", () => {
+  const w = taught();
+  const how = w.put(5, "said", { text: "Show me how.", asks: "how", on: w.now().next!.id });
+  w.put(5, "reply", { to: [how], say: "Eliminate, then count.", ask: w.Q("Now this one") });
+  w.mark(5, w.say(5, "1"), "right", { ask: w.Q("And alone") });
+  assert.equal(w.all().at(-1)!.helped, true);
+  assert.equal(w.st().due, d2(7)); // alone it would be the 8th
+  w.mark(5, w.say(5, "3"), "right");
+  assert.equal(w.all().at(-1)!.helped, false);
+});
+
 test("a guess on any part counts; a hint after the answer does not", () => {
   const w = taught();
   const a = w.say(5, "1", "guess"),
@@ -503,7 +514,8 @@ test("exam day rests only when confirmed; then one question, until he has said h
   open.change(17, { topics: { kernel: { out: "Not examined" } } });
   assert.deepEqual(open.offers(17), []);
   const { courses, waiting } = todayView(open.ev, d2(17), calm);
-  assert.deepEqual(courses, [{ id: "la", title: "LA", tile: "LA", finished: true }]);
+  const is = { id: "la", title: "LA", tile: "LA", count: "0 of 2", ring: [0, 0.5] };
+  assert.deepEqual(courses, [{ ...is, finished: true }]);
   assert.deepEqual(waiting, []);
   assert.deepEqual(find(open.ev, d2(17), "rank").length, 1, "and he can still look");
   open.change(18, { topics: { svd: { title: "SVD" } } });
@@ -752,9 +764,9 @@ test("a page: one turn a reply, the open question last, the hint beside it", () 
     ["Tuesday 5 January", "Yes, be", 1],
   );
   assert.deepEqual([landed!.asked, landed!.his], ["Q1", []]); // his words show once, marked where he wrote them
-  assert.equal(stopped!.his[0]!.mark!.text, "Right, with a hint");
+  assert.equal(stopped!.his[0]!.mark!.text, "Right, with help");
   w.mark(5, a, "right", {}, { again: "agreed" });
-  assert.equal(see(w, 5).turns.at(-3)!.his[0]!.mark!.text, "Right, with a hint");
+  assert.equal(see(w, 5).turns.at(-3)!.his[0]!.mark!.text, "Right, with help");
 });
 test("the page he is on stays open when its topic is left out", () => {
   const w = taught();
@@ -796,7 +808,7 @@ test("Today, the course and a closed page say the same thing in short words", ()
   w.ask(4);
   assert.deepEqual(why(4), ["b/systems: New today"]);
   w.say(4, "well");
-  assert.deepEqual(why(4), ["la/rank: Stopped halfway", "b/systems: New today"]);
+  assert.deepEqual(why(4), ["la/rank: Your turn", "b/systems: New today"]);
   assert.equal(t(4, busy("e0")).rows[0]!.live, true);
   assert.deepEqual(
     t(4).waiting.map((x) => x.back),
