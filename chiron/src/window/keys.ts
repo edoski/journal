@@ -11,6 +11,7 @@ const KEYS = {
   "⌥↩": "guess",
   "⌘↩": "sure",
   "⇧⌘h": "hint",
+  "⇧⌘p": "photo",
   "↑": "up",
   "↓": "down",
   "⎋": "leave", // closes the finder or the menu, stops the tutor, else goes Home
@@ -38,6 +39,11 @@ const field = () => document.activeElement?.matches("input, textarea");
 
 function press(e: KeyboardEvent) {
   if (e.isComposing) return;
+  const photo = document.querySelector<HTMLElement>(":popover-open"); // shown large: the key puts it away
+  if (photo) {
+    photo.hidePopover();
+    return e.preventDefault();
+  }
   const key = NAMES[e.key] ?? e.key.toLowerCase();
   // A button reached with Tab keeps its own Return and Space.
   if (document.activeElement?.matches("button") ? /[↩ ]/.test(key) : key === "↩" && e.repeat)

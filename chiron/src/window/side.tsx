@@ -25,7 +25,7 @@ function Menu({ close, children }: { close: () => void; children: ReactNode }) {
 export function Side() {
   const { today, held, screen, scope, sel, writing } = useStore((s) => s);
   const [menu, setMenu] = useState(false);
-  const [shelf, setShelf] = useState(false);
+  const [shelves, setShelves] = useState<string[]>([]);
   const course = (id: string) => today.courses.find((c) => c.id === id);
   const tile = (id: string) => <i className="mo">{course(id)?.tile}</i>;
   const inScope = (x: { page: PageId }) => !scope || courseOf(x.page) === scope;
@@ -41,6 +41,24 @@ export function Side() {
     }
     if (page === here) return; // he is looking at it
     return row.live ? <i className="sd" /> : row.reason;
+  };
+  const shelf = (name: string, rows: ReactNode[]) => {
+    const on = shelves.includes(name);
+    if (!rows.length) return;
+    return (
+      <>
+        <button
+          type="button"
+          className={`sh${on ? " open" : ""}`}
+          onClick={() => setShelves(on ? shelves.filter((x) => x !== name) : [...shelves, name])}
+        >
+          <Icon of="chev" size={12} />
+          <span>{name}</span>
+          <em>{rows.length}</em>
+        </button>
+        {on && rows}
+      </>
+    );
   };
   const pick = (id?: string) => {
     setMenu(false);
@@ -80,12 +98,16 @@ export function Side() {
             <button type="button" onClick={() => pick()}>
               All courses
             </button>
-            {today.courses.map((c) => (
-              <button type="button" key={c.id} onClick={() => pick(c.id)}>
-                {tile(c.id)}
-                <span>{c.title}</span>
-              </button>
-            ))}
+            {today.courses.map(
+              (c) =>
+                !c.finished && (
+                  <button type="button" key={c.id} onClick={() => pick(c.id)}>
+                    {tile(c.id)}
+                    <span>{c.title}</span>
+                    <em>{c.exam}</em>
+                  </button>
+                ),
+            )}
           </Menu>
         )}
         <div className="sscroll">
@@ -112,18 +134,8 @@ export function Side() {
           })}
           {!list.length && <div className="snone">Done for today</div>}
           <div className="sgap" />
-          {waiting.length > 0 && (
-            <button
-              type="button"
-              className={`sh${shelf ? " open" : ""}`}
-              onClick={() => setShelf(!shelf)}
-            >
-              <Icon of="chev" size={12} />
-              <span>Coming back</span>
-              <em>{waiting.length}</em>
-            </button>
-          )}
-          {shelf &&
+          {shelf(
+            "Coming back",
             waiting.map((x) => (
               <button
                 type="button"
@@ -137,7 +149,20 @@ export function Side() {
                 </span>
                 <em>{x.back}</em>
               </button>
-            ))}
+            )),
+          )}
+          {!scope &&
+            shelf(
+              "Finished",
+              today.courses
+                .filter((c) => c.finished)
+                .map(({ id, title }) => (
+                  <button type="button" key={id} className="sk" onClick={() => pick(id)}>
+                    {tile(id)}
+                    <span>{title}</span>
+                  </button>
+                )),
+            )}
         </div>
       </div>
       <div

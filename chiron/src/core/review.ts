@@ -1,6 +1,7 @@
 // When a topic comes back, and what today asks. Nothing here is stored.
+import { type Exams, exams, NEVER, over } from "./exam.ts";
 import type { Course, Day, Event } from "./log.ts";
-import { type Attempt, attempts, blank, current, type Page, page } from "./page.ts";
+import { type Attempt, attempts, blank, current, type Page, page, pageOf, part } from "./page.ts";
 
 export const plus = (d: Day, n: number): Day =>
   new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
@@ -43,6 +44,14 @@ export function standing(
   return { state: solid ? "solid" : "shaky", began, last, gap, first, due: plus(last, gap) };
 }
 
+/** Topics merged into one keep the first day he was promised for any of them, until he studies it again. */
+function joined(all: readonly Standing[]): Standing {
+  const own = all.filter((s) => s.began).sort((a, b) => a.due!.localeCompare(b.due!));
+  const last = own.map((s) => s.last!).sort();
+  const began = own.map((s) => s.began!).sort();
+  return { ...(own[0] ?? all[0]!), began: began[0], last: last.at(-1) };
+}
+
 export interface Item {
   key: string;
   course: string;
@@ -56,11 +65,12 @@ export interface Item {
   finished: boolean; // met, and nothing waits on it
 }
 
-interface Reading {
+export interface Reading {
   maps: Map<string, Course>;
-  items: Item[];
-  all: Item[]; // deleted courses too
+  items: Item[]; // what he studies
+  all: Item[]; // deleted courses, and what he left out or has passed, too
   rows: Event[];
+  exams: Exams;
 }
 let held: { events: readonly Event[]; last?: Event; size: number; day: Day; is: Reading };
 /** Every call between two changes gets the same reading: the log only grows. */
@@ -73,37 +83,52 @@ export function read(events: readonly Event[], day: Day): Reading {
 
 function readAll(events: readonly Event[], day: Day): Reading {
   const maps = new Map<string, Course>();
-  for (const e of events) if (e.kind === "course") maps.set(e.course, e.body.map);
+  const then = new Map<string, Course | undefined>(); // by event: its course as it was
+  for (const e of events)
+    if (e.kind === "course") maps.set(e.course, e.body.map);
+    else then.set(e.id, maps.get(e.course));
   const rows = current(events, maps);
-  const at = (from: readonly Event[]) => {
+  const at = (seen: (e: Event) => boolean) => {
     const taught = new Map<string, Day>();
     const tries = new Map<string, Attempt[]>();
-    for (const e of from) {
-      const key = e.kind === "reply" && e.body.taught && `${e.course}/${e.body.taught}`;
-      if (key && !taught.has(key)) taught.set(key, e.day);
+    const own = events.filter(seen);
+    for (const e of own) {
+      if (e.kind !== "reply" || !e.body.taught) continue;
+      const key = `${e.course}/${part(then.get(e.id), e.body.taught)}`;
+      if (!taught.has(key)) taught.set(key, e.day);
     }
-    for (const a of attempts(from))
-      for (const topic of new Set(a.results.map((r) => r.topic))) {
-        const key = `${a.course}/${topic}`;
-        tries.set(key, [...(tries.get(key) ?? []), a]);
-      }
+    for (const a of attempts(own)) {
+      const map = then.get(a.id);
+      // It counts for the topic as it was, and for each one he had studied before it became part of that.
+      for (const [asked, all] of Map.groupBy(a.results, (r) => part(map, r.topic)))
+        for (const topic of [asked, ...(map?.topics[asked]?.was ?? [])]) {
+          const key = `${a.course}/${topic}`;
+          if (topic !== asked && !tries.has(key) && !taught.has(key)) continue;
+          const results = all.map((r) => ({ ...r, topic }));
+          tries.set(key, [...(tries.get(key) ?? []), { ...a, results }]);
+        }
+    }
     const pages = new Map(
-      [...Map.groupBy(from, (e) => `${e.course}/${e.page}`)].map(([k, own]) => [k, page(own)]),
+      [...Map.groupBy(rows.filter(seen), pageOf)].map(([k, own]) => [k, page(own)]),
     );
-    return (key: string, topic: string) => ({
-      s: standing(taught.get(key), tries.get(key) ?? [], topic),
-      page: pages.get(key) ?? blank(),
+    return (course: string, topic: string, was: readonly string[] = []) => ({
+      s: joined(
+        [topic, ...was].map((t) => {
+          const key = `${course}/${t}`;
+          return standing(taught.get(key), tries.get(key) ?? [], t);
+        }),
+      ),
+      page: pages.get(`${course}/${topic}`) ?? blank(),
     });
   };
-  const dawn = at(rows.filter((e) => e.day < day));
-  const now = at(rows);
+  const dawn = at((e) => e.day < day);
+  const now = at(() => true);
   const all: Item[] = [];
   for (const [course, map] of maps)
     for (const topic of map.chapters.flatMap((c) => c.topics)) {
       const t = map.topics[topic]!;
-      if (t.out) continue;
       const key = `${course}/${topic}`;
-      const [a, b] = [dawn(key, topic), now(key, topic)];
+      const [a, b] = [dawn(course, topic, t.was), now(course, topic, t.was)];
       const busy = !!b.page.open || b.page.owed.length > 0;
       const met = b.page.closed === day || b.s.last === day;
       const fresh = a.s.state === "new" && !a.page.begun;
@@ -120,48 +145,76 @@ function readAll(events: readonly Event[], day: Day): Reading {
         finished: met && !busy,
       });
     }
-  return { maps, items: all.filter((x) => !maps.get(x.course)!.archived), all, rows };
+  const items = all.filter(({ course, topic }) => {
+    const map = maps.get(course)!;
+    return !map.archived && !map.topics[topic]!.out && !over(map, topic);
+  });
+  return { maps, items, all, rows, exams: exams(maps, items, all, day) };
 }
 
 export interface Row {
   course: string;
   topic: string;
-  why: "open" | "review" | "new";
+  why: "open" | "review" | "new" | "look";
 }
-/** What he began, then reviews, the first ones before the rest, then each course's next new topic. */
-export function today(items: readonly Item[], day: Day): Row[] {
+/**
+ * What he began, then reviews, the first ones before the rest, then new topics: the next one of each course, and all
+ * that an exam needs today. The nearest exam's course comes first, but never before a review.
+ */
+export function today({ items, exams }: Pick<Reading, "items" | "exams">, day: Day): Row[] {
+  const by = (x: Item) => exams.by.get(x.key) ?? NEVER;
+  const courses = Map.groupBy(items, (x) => x.course);
+  const near = new Map([...courses].map(([c, own]) => [c, own.map(by).sort()[0]!]));
   const slot = new Set(
-    [...Map.groupBy(items, (x) => x.course).values()].map((own) => own.find((x) => x.fresh)),
+    [...courses.values()].map((own) => {
+      const fresh = own.filter((x) => x.fresh && !exams.rest.has(x.key));
+      return fresh.sort((a, b) => by(a).localeCompare(by(b)))[0];
+    }),
   );
-  const list: (Row & { rank: number; late: number })[] = [];
+  const list: (Row & { rank: number; by: Day; late: number })[] = [];
   for (const x of items) {
-    if (x.finished) continue;
+    if (x.finished || exams.rest.has(x.key)) continue;
     const due = !x.met && x.dawn.due && x.dawn.due <= day;
     // A question he only looked at asks nothing of him.
     const open = x.page.begun && (x.page.open || x.page.owed.length);
-    const why = due ? "review" : open ? "open" : slot.has(x) ? "new" : undefined;
+    const fresh = slot.has(x) || exams.slots.has(x.key);
+    const look = exams.looks.has(x.key);
+    const why = due ? "review" : open ? "open" : fresh ? "new" : look ? "look" : undefined;
     if (!why) continue;
     list.push({
       course: x.course,
       topic: x.topic,
       why,
       rank: open ? 0 : due ? (x.dawn.first ? 1 : 2) : 3,
+      by: why === "new" ? by(x) : why === "look" ? `${by(x)}~` : "", // after that exam's new topics
       late: due ? days(x.dawn.due!, day) / x.dawn.gap : 0,
     });
   }
-  list.sort((a, b) => a.rank - b.rank || b.late - a.late || a.course.localeCompare(b.course));
+  list.sort(
+    (a, b) =>
+      Number(a.rank > 2) - Number(b.rank > 2) ||
+      near.get(a.course)!.localeCompare(near.get(b.course)!) ||
+      a.rank - b.rank ||
+      a.by.localeCompare(b.by) ||
+      b.late - a.late ||
+      a.course.localeCompare(b.course),
+  );
   return list.map(({ course, topic, why }) => ({ course, topic, why }));
 }
 
 /** The list is done: what he can go on with. */
-export const onward = (items: readonly Item[], course?: string) =>
-  items.find((x) => x.course === course && x.now.state === "new" && !x.finished) ??
-  items.find((x) => x.now.state === "new" && !x.finished);
+export function onward({ items, exams }: Pick<Reading, "items" | "exams">, course?: string) {
+  const by = (x: Item) => exams.by.get(x.key) ?? NEVER;
+  const left = items
+    .filter((x) => x.now.state === "new" && !x.finished && !exams.rest.has(x.key))
+    .sort((a, b) => by(a).localeCompare(by(b)));
+  return left.find((x) => x.course === course) ?? left[0];
+}
 
 /** The stored question opens on its day and never before. Only main calls this. */
 export const reveal = (x: Item, rows: readonly Row[]) =>
   x.page.open ??
-  (rows.some((r) => r.course === x.course && r.topic === x.topic && r.why === "review")
+  (rows.some((r) => r.course === x.course && r.topic === x.topic && /review|look/.test(r.why))
     ? x.page.next
     : undefined);
 

@@ -1,11 +1,17 @@
-// The one tool. Field order matters: marks first, whether it is a hint before a new question, `next` after everything he sees.
+// `reply`, which ends every turn, and what may be said in it. Field order matters: `change` and marks before the words, whether it is a hint before a new question, `next` after everything he sees.
 import { z } from "zod";
 import type { Ask, Event, Mark } from "../core/log.ts";
 import { repair } from "./words.ts";
 
 const result = z.enum(["right", "partial", "wrong"]);
 const question = { topics: z.array(z.string()).min(1), text: z.string(), answer: z.string() };
+const change = z
+  .boolean()
+  .describe(
+    "his message asks to change a course (an exam, a topic, a note), or tells you that one has changed; an answer or a mark is not part of that",
+  );
 export const reply = {
+  change,
   marks: z
     .array(
       z.object({
@@ -36,7 +42,7 @@ export const reply = {
     .describe("only with done: his next review question, kept until its day"),
   forget: z.array(z.string()).optional().describe("ids of answers he asked you not to count"),
 };
-export type Reply = z.infer<z.ZodObject<typeof reply>>;
+export type Reply = Omit<z.infer<z.ZodObject<typeof reply>>, "change">;
 
 /** As it is shown and saved: maths repaired, and nothing underlined that he did not write. */
 export function clean(r: Reply, rows: readonly Event[]): Reply {
@@ -108,5 +114,28 @@ export function refusals(
   return bad;
 }
 
-/** Home has no question, so its reply is one line. */
-export const line = { say: z.string().describe("one short line") };
+/** Without a question: Home, and a course's own page. */
+export const line = {
+  change,
+  say: z.string().describe("one short line; may be empty after a change"),
+};
+
+const DONE =
+  "moves|moved|changed|updated|added|removed|dropped|deleted|merged|combined|renamed|reordered|swapped|recorded|saved|noted|marked|undone|reverted|restored";
+const DO = "set|put|move|change|add|remove|drop|merge|rename|hide|note|record|mark";
+/** Unless the same sentence has denied it first, or asks. */
+const CLAIM = new RegExp(
+  `^(?:(?!\\b(?:not?|nothing|never|cannot|if|once|until|which|what)\\b|n[’']t\\b).)*?(?:${[
+    `\\b(?:${DONE})\\b`,
+    "(?:\\b(?:is|are)|[’']s)\\b(?!.*\\bdue\\b).*\\bnow[.!]*\\s*$",
+    "\\bnow (?:on|in|out|has|needs|covers)\\b",
+    "(?:\\b(?:has|have)|[’']s) been (?:hidden|set|put|left|taken)\\b",
+    "\\bI(?:[’']ve| have) (?:now |just )?(?:hidden|set|put|left|taken)\\b",
+    `\\bI(?:[’']ll| will) (?:now )?(?:${DO})\\b`,
+    "^\\s*(?:set|confirmed|done|all set|got it|passed)\\b",
+  ].join("|")}).*(?<!\\?\\s*)$`,
+  "is",
+);
+/** The tutor's words without any that say a course was changed: only the app says that, from what it saved. */
+export const unclaimed = (say: string) =>
+  say.replace(/[^.!?\n]+[.!?]*\s*/g, (s) => (CLAIM.test(s) ? "" : s)).trim();

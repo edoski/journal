@@ -10,7 +10,7 @@ const on = (name) => (then) => {
   ipcRenderer.on(name, hear);
   return () => ipcRenderer.off(name, hear);
 };
-const calls = "today page course find open say hint stop retry restore".split(" ");
+const calls = "today page course find open say hint stop retry photo discard restore".split(" ");
 contextBridge.exposeInMainWorld("chiron", {
   ...Object.fromEntries(calls.map((name) => [name, ask(name)])),
   draft: (...args) => void ipcRenderer.invoke("draft", ...args),

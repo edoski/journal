@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import readline from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
+import type { Patch } from "../src/core/course.ts";
 import type { Bodies, Day, Event } from "../src/core/log.ts";
 import { openRecord } from "../src/core/log.ts";
 import { t3 } from "./world.ts";
@@ -23,16 +24,19 @@ export type Reply = Omit<Bodies["reply"], "to">;
 /** One model call, as Claude sees it. `said`: the names of his messages this turn answers. */
 export interface Ask {
   pid: number;
+  account?: string; // the invented token it is signed in with
   env: string[]; // names only
   args: string[]; // how the app started it
   text: string;
+  photos: string[]; // each one's SHA-256
   tokens: number; // the whole prompt so far, estimated
   said: string[];
-  refused?: string; // why the app turned down the reply before this one
+  back?: string; // what the app said to the call before this one
 }
 /** What the scripted Claude does. `pace`: milliseconds between two pieces of the reply; without it, all at once. */
 export type Step =
-  | { reply: Reply | { say: string }; pace?: number }
+  | { reply: Reply | { change?: boolean; say: string }; pace?: number }
+  | { course: Partial<Patch> }
   | { fail: "offline" | "signed out" | "died" }
   | { fail: "limit"; until: number };
 export type Tutor = (ask: Ask) => Step | Promise<Step>;
@@ -144,6 +148,9 @@ export async function open(x: {
         app.page = (await target.page())!;
         app.page.on("pageerror", (e) => (app.out += `page error: ${e}\n`));
         await app.page.emulateFocusedPage(true);
+        // The Mac's own file panel would be on his screen: page.waitForFileChooser() answers instead.
+        const cdp = await app.page.createCDPSession();
+        await cdp.send("Page.setInterceptFileChooserDialog", { enabled: true });
         await app.page.setViewport({ width: 1512, height: 949, deviceScaleFactor: 2 });
         await app.page.waitForSelector("#ink", { timeout: 20_000 });
       } catch (e) {
@@ -156,6 +163,16 @@ export async function open(x: {
     kill: () => end("SIGKILL"),
     /** As ⌘Q does: the app finishes what it does on leaving. */
     quit: () => end("SIGTERM"),
+    /** T3 Code's accounts as the menu bar lists them, with a tick or not, after picking one of them. */
+    async account(name = "none"): Promise<[string, boolean][]> {
+      const from = app.out.length;
+      child!.stdin!.write(name);
+      for (;;) {
+        const told = /\[account (.*)\]\n/.exec(app.out.slice(from));
+        if (told) return JSON.parse(told[1]!);
+        await sleep(20);
+      }
+    },
     /** A picture at his window size, in `shots/` of the temporary home or at a path. */
     async shot(name: string) {
       const path = name.startsWith("/") ? name : join(home, "shots", `${name}.png`);

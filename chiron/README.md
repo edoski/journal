@@ -1,15 +1,28 @@
 # Chiron
 
 A study app for one person, on a Mac. Home shows what today needs. A page is one topic: the tutor explains, asks,
-reads the answer and marks it. The app works out from the marks what to come back to, and when. The tutor is Claude,
-signed in through T3 Code: when Chiron says it is signed out, sign in again there. On a Mac without T3 Code it is the
-Claude Code already signed in.
+reads the answer, typed or photographed, and marks it. The app works out from the marks what to come back to, and when.
+
+The tutor is Claude, signed in through T3 Code: when Chiron says it is signed out, sign in again there. Another of T3
+Code's accounts is picked in the menu bar, under Account; the app never changes it by itself. On a Mac without T3 Code
+it is the Claude Code already signed in.
+
+## Telling it what changed
+
+There is no form for a course. He types what changed: on Home, on the exam line under a course's title, or in a lesson.
+"The exam is on the 12th, or maybe the 26th", "drop determinants", "merge the two on rank", "undo that", "I passed". The
+line he reads back is the app's, written from what was saved and never from what the tutor says. A topic he has answered
+can be left out or merged, never deleted.
+
+Reviews always come first, then one new topic a day from each course. An exam date adds the new topics it still needs,
+and one last look at each topic in the week before. Until he confirms a date it is shown as a maybe.
 
 ## His record
 
 Everything he writes and every mark is one file, `~/Library/Application Support/Chiron/record.sqlite3`: a list of
 things that happened, only ever added to. `backups/` beside it holds one checked copy per study day, the last 30.
-If the record is damaged, the app says so, writes nothing, and offers the newest copy.
+If the record is damaged, the app says so, writes nothing, and offers the newest copy. `photos/` holds his photos of
+handwriting, which the record names and `backups/` does not hold: a backup of the Mac must take the whole folder.
 
 His course folders are only read, and the tutor may open nothing else on the Mac but them and the folders of the files a
 course names.
@@ -33,7 +46,9 @@ three. `install.sh` keeps the copy it replaces as `Chiron 2.previous`: to go bac
 ## The proof
 
 `test/journeys.test.ts` studies in the real app: answers are typed, the app is killed and reopened on another day, and
-what the page shows is compared with what the record holds. `test/drive.ts` starts it, hidden, in a folder of its own.
+what the page shows is compared with what the record holds. `test/rules.test.ts` checks the
+dates, exams and changes without a window, over sixty simulated days too. `test/drive.ts` starts the app, hidden, in a
+folder of its own.
 `test/claude.mjs` plays Claude with replies written in the test. `test/world.ts` holds the invented courses.
 `test/speed.test.ts` prints times, and fails only on what a busy Mac cannot change. To see what a test sees, call
 `app.shot("name")` in it.

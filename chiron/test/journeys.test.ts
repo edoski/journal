@@ -1,4 +1,4 @@
-// The journeys of slice 1, through the real app: he acts on the screen, it quits, and the saved record is read.
+// The journeys, through the real app: he acts on the screen, it quits, and the saved record is read.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -6,6 +6,7 @@ import os from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { apply, type Patch } from "../src/core/course.ts";
 import type { Day, Event } from "../src/core/log.ts";
 import { type Attempt, attempts } from "../src/core/page.ts";
 import { read } from "../src/core/review.ts";
@@ -16,20 +17,27 @@ const RANK = "la/rank";
 const [mon4, tue5, wed6] = ["2027-01-04", "2027-01-05", "2027-01-06"] as const;
 const [fri8, sat9] = ["2027-01-08", "2027-01-09"] as const;
 const folder = fs.mkdtempSync(join(os.tmpdir(), "chiron-la-"));
-after(() => fs.rmSync(folder, { recursive: true }));
+const desk = fs.mkdtempSync(join(os.tmpdir(), "chiron-desk-")); // where his photos are
+after(() => [folder, desk].map((dir) => fs.rmSync(dir, { recursive: true })));
 
 /** One reply a model call, in order. A call past the last one is a failure. */
-type Line = Partial<Reply> | Step | ((ask: Ask) => Partial<Reply> | Step | Promise<Partial<Reply>>);
+type Said = Partial<Reply> & { change?: boolean };
+type Line = Said | Step | ((ask: Ask) => Said | Step | Promise<Said | Step>);
 const script =
   (...lines: Line[]): Tutor =>
   async (ask) => {
     const next = lines.shift();
     assert(next, `a model call too many: ${ask.text.slice(-300)}`);
     const said = typeof next === "function" ? await next(ask) : next;
-    return "reply" in said || "fail" in said
+    return "reply" in said || "fail" in said || "course" in said
       ? (said as Step)
       : { reply: { marks: [], say: "", ...said } };
   };
+/** He told it a change: the tool, then a reply that leaves the telling to the app. */
+const changes = (course: string, change: Partial<Patch>): Line[] => [
+  { course: { course, why: "He said so.", ...change } },
+  { change: true, say: "" },
+];
 const closes = (next: object) => (ask: Ask) =>
   ({ marks: [w.right(ask.said[0]!)], say: "Yes, one pivot.", done: true, next }) as Partial<Reply>;
 
@@ -59,6 +67,22 @@ async function press(app: App, ...keys: string[]) {
 async function send(app: App, text: string, ...held: string[]) {
   await app.page.keyboard.type(text);
   await press(app, ...held, "Enter");
+}
+/** A row, a menu item or a line, by its words. */
+async function click(app: App, where: string, text = "") {
+  await shows(app, text, where);
+  await app.page.$$eval(
+    where,
+    (all, t) => (all.find((e) => e.textContent.includes(t)) as HTMLElement).click(),
+    text,
+  );
+}
+/** What the course picker offers. */
+async function picker(app: App) {
+  await click(app, ".scope");
+  const all = await app.page.$$eval(".menu button", (all) => all.map((e) => e.textContent));
+  await click(app, ".scope");
+  return all;
 }
 /** ⌘K, the topic's name, Return. */
 async function visit(app: App, title: string) {
@@ -145,7 +169,7 @@ async function journey(
     for (const { args } of app.asks)
       assert.match(
         args.join(" "),
-        /--allowedTools[ =]WebSearch,WebFetch,mcp__app__reply /,
+        /--allowedTools[ =]WebSearch,WebFetch,mcp__app__reply,mcp__app__course /,
         "files outside the course's folders are refused",
       );
     const names = new Set(app.asks.flatMap((a) => a.env));
@@ -550,6 +574,70 @@ test("a long course name hides nothing, and the keyboard reaches what the mouse 
   }
 });
 
+test("J9 two exams a day apart: he moves one, is away ten days, and is asked about both", async () => {
+  const events = [...w.optics(tue5), ...w.taught(folder)];
+  const exam = (course: string, exams: Patch["exams"]) =>
+    events.push(
+      w.event(tue5, course, "course", { map: apply(events, tue5, { course, why: "", exams }) }),
+    );
+  exam("la", { x: { options: ["2027-01-28", "2027-02-11"] } });
+  exam("op", { x: { confirmed: "2027-01-29" } });
+  const x = {
+    day: tue5,
+    events,
+    tutor: script(
+      ...changes("op", { exams: { x: { confirmed: "2027-01-27" } } }),
+      ...changes("op", { exams: { x: { outcome: "passed" } } }),
+      ...changes("la", { exams: { x: { outcome: "not sat" } } }),
+    ),
+  };
+  const sat30 = "2027-01-30";
+  const act = async (app: App) => {
+    await shows(app, "Linear Algebra", ".sr");
+    const [la, op] = ["LALinear Algebra28 Jan?", "OPOptics29 Jan"];
+    assert.deepEqual(await picker(app), ["All courses", la, op], "a maybe is worded as one");
+    await send(app, "optics is on the 27th now");
+    await shows(app, "The Optics exam is now on Wednesday 27 January.", ".under1");
+    assert.deepEqual(await picker(app), ["All courses", "OPOptics27 Jan", la]);
+    await app.quit();
+
+    await app.start("2027-01-15");
+    await shows(app, "Optics", ".sr");
+    const rows = await app.page.$$eval(".sr", (all) => all.map((e) => e.textContent));
+    assert.match(
+      rows[0]!,
+      /^OPOpticsDue since/,
+      "reviews first, and the nearest exam's before the other's",
+    );
+    assert.match(
+      rows[1]!,
+      /^LALinear AlgebraDue since 5 Jan/,
+      "nothing was moved while he was away",
+    );
+    await app.quit();
+
+    await app.start(sat30);
+    const asks = (text: string) => app.page.waitForSelector(`#ink[placeholder="${text}"]`);
+    await asks("How did the Optics exam go?");
+    await shows(app, "Start Rank of a matrix", ".under1"); // and Return still says what it does
+    await send(app, "passed");
+    await shows(app, "The Optics exam is passed, so its topics rest.", ".under1");
+    await asks("Did you sit the Linear Algebra exam on 28 January?");
+    await send(app, "no, i was ill");
+    const next = "The Linear Algebra exam is now on 11 February, not confirmed.";
+    await shows(app, next, ".under1");
+    await press(app, "ArrowDown");
+    await shows(app, "Start Rank of a matrix", ".under1");
+    assert.deepEqual(await picker(app), ["All courses", "LALinear Algebra11 Feb?"]);
+    await click(app, ".sh", "Finished");
+    await click(app, ".sk", "Optics");
+    await shows(app, "Exam passed", "button.line");
+    await visit(app, "Rank of a matrix");
+  };
+  const saved = await journey(x, act, sat30);
+  assert.equal(due(saved, sat30), tue5, "a day he was promised never moves");
+});
+
 const soon = Math.floor(Date.now() / 1000) + 3600;
 const AWAY: [Step, RegExp][] = [
   [{ fail: "offline" }, /reached.*offline.*Your answer is saved\. Return tries again\./],
@@ -578,6 +666,75 @@ for (const [step, line] of AWAY)
     assert.equal(of(saved, "said").length, 3, "sent once");
     assert.equal(attempts(saved).length, 2);
   });
+
+test("J10 at its limit, then on another account: sent once, and never on one he did not pick", async () => {
+  let limit = true;
+  const x = {
+    day: tue5,
+    events: w.taught(folder),
+    tutor: (ask: Ask): Step =>
+      limit && !ask.account?.endsWith("1")
+        ? { fail: "limit", until: soon }
+        : {
+            reply: { marks: ask.said.map(w.right), say: "Read it. ".repeat(40), ask: w.Q3 },
+            pace: 15,
+          },
+  };
+  const saved = await journey(x, async (app) => {
+    const mac = join(app.home, "user");
+    const used = () => app.asks.map((a) => a.account!.slice(app.token.length));
+    assert.deepEqual(await app.account(), [["Ada", true]]);
+    w.t3(mac, ["Ada", "Grace"]);
+    await first(app, "Start Rank of a matrix");
+    await send(app, "1");
+    await shows(app, "Return tries again, or pick another account in the menu bar.", ".tr");
+    const [ada, grace] = await app.account("Grace");
+    assert.deepEqual(
+      [ada, grace],
+      [
+        ["Ada", false],
+        ["Grace", true],
+      ],
+    );
+    assert.deepEqual(used(), [""], "picking sends nothing");
+    await press(app, "Enter");
+    await shows(app, "Read it.", ".live");
+    limit = false;
+    await app.account("Ada");
+    await settled(app);
+    await send(app, "2");
+    await shows(app, "2", ".turn.last .u");
+    await settled(app);
+    assert.deepEqual(used(), ["", "1", ""], "a running turn ends where it began");
+
+    await app.account("Grace");
+    fs.writeFileSync(join(mac, ".t3/userdata/settings.json"), '{"providerInst'); // half written
+    await send(app, "3");
+    await shows(app, "can’t be read just now. Your answer is saved. Return tries again.", ".tr");
+    assert.deepEqual(await app.account(), [["Can’t read the accounts in T3 Code", false]]);
+    fs.rmSync(join(mac, ".t3"), { recursive: true });
+    await press(app, "Enter");
+    await shows(app, "no longer in T3 Code. Your answer is saved. Pick another", ".tr");
+    assert.deepEqual(await app.account(), [["This Mac’s own sign-in", false]], "a way on");
+    w.t3(mac, ["Ada"]);
+    assert.deepEqual(await app.account(), [["Ada", false]], "his choice is kept, by its id");
+    assert.equal(used().length, 3, "nothing went to the other account");
+    await app.account("Ada");
+    await press(app, "Enter");
+    await shows(app, "Read it.", ".live");
+  });
+  const mine = of(saved, "said").slice(2);
+  assert.deepEqual(
+    mine.map((e) => e.body.text),
+    ["1", "2", "3"],
+  );
+  const to = of(saved, "reply").flatMap((e) => e.body.to);
+  assert.deepEqual(
+    to.slice(3),
+    mine.map((e) => e.id),
+    "one reply each",
+  );
+});
 
 test("a run from source never opens his own folder, however its name is written", async () => {
   const his = (home: string) => join(home, "user/Library/Application Support/Chiron");
@@ -629,6 +786,85 @@ test("J11 a damaged record is never written to, and the last good copy opens", a
   }
 });
 
+test("J11 he changes a course by typing: an exam on its line, a merge, an undo, a course hidden", async () => {
+  const day = "2027-02-08";
+  const exams = { x: { confirmed: day, form: "written, five proofs" } };
+  const away: Line = { fail: "offline" };
+  const x = {
+    day: tue5,
+    events: [...w.optics(tue5), ...w.taught(folder)],
+    tutor: script(
+      ...changes("la", { exams }),
+      away,
+      { change: false, say: "Which part of it?" },
+      ...changes("la", { merge: [{ from: "kernel", into: "rank" }] }),
+      away,
+      ...changes("la", { undo: true }),
+      ...changes("op", { hidden: true }),
+    ),
+  };
+  const saved = await journey(x, async (app) => {
+    const course = async () => {
+      await click(app, ".scope");
+      await click(app, ".menu button", "Linear Algebra");
+    };
+    await course();
+    await click(app, "button.line", "No exam date");
+    await app.page.waitForSelector(".line #ink");
+    await app.page.keyboard.type("8 feb, five proofs");
+    await sleep(100);
+    await app.kill();
+    await app.start(tue5);
+    await course();
+    await app.page.waitForSelector(".line #ink");
+    assert.equal(await box(app), "8 feb, five proofs", "his line waits as he left it");
+    const graph = () => app.page.$eval(".cols", (e) => e.getBoundingClientRect().top);
+    const top = await graph();
+    await press(app, "Enter");
+    await shows(app, "The Linear Algebra exam is on Monday 8 February", ".line");
+    assert.deepEqual(
+      [(await app.page.$$(".line")).length, await graph()],
+      [1, top],
+      "in its place",
+    );
+    await press(app, "ArrowDown");
+    await shows(app, "Exam Monday 8 February, written, five proofs", ".line");
+    assert.equal(await graph(), top);
+    await click(app, "button.line", "Exam Monday");
+    await app.page.waitForSelector(".line #ink");
+    await send(app, "not all of it");
+    await shows(app, "Return tries again.", ".line");
+    await press(app, "Enter");
+    await shows(app, "Which part of it?", ".line");
+    await app.page.waitForSelector(".line #ink"); // he can answer at once
+    await press(app, "Escape");
+
+    await visit(app, "Rank of a matrix");
+    const question = await text_(app, ".open .q");
+    await send(app, "the kernel belongs in here");
+    await shows(app, "is now part of Rank of a matrix.", ".say");
+    await settled(app);
+    assert.equal(await text_(app, ".open .q"), question, "it was no answer");
+    await press(app, "Escape");
+    await shows(app, "What are we studying today?");
+    await send(app, "undo that");
+    await shows(app, "Return tries again.", ".under1");
+    await press(app, "Enter");
+    await shows(app, "is a topic of its own again.", ".under1");
+    await send(app, "hide optics");
+    await shows(app, "Optics is hidden. Its record stays.", ".under1");
+    assert.doesNotMatch(await text_(app, "aside"), /Optics/);
+    assert.deepEqual(await picker(app), ["All courses", "LALinear Algebra8 Feb"]);
+    await visit(app, "Rank of a matrix");
+  });
+  assert.deepEqual(saved.slice(0, x.events.length), x.events, "nothing is overwritten");
+  const [, told, merged, undone] = of(saved, "course")
+    .filter((e) => e.course === "la")
+    .map((e) => e.body.map);
+  assert.deepEqual(Object.keys(merged!.topics), ["systems", "rank"]);
+  assert.deepEqual(undone, told, "and the exam stays where he put it");
+});
+
 test("J12 maths is never raw, not even half written, and his words are never altered", async () => {
   const his = "2*30 and *a_1* <b>x</b> \\(y\\) | $5";
   const say = `Write \\(A = \\begin{pmatrix}1&2\\\\2&4\\end{pmatrix}\\) and reduce it.
@@ -670,6 +906,166 @@ So \\(\\operatorname{rank} A = 1\\), and \\(a_1 * b_1 * c\\) keeps its stars. *T
   });
   assert.equal(of(saved, "said").at(-1)!.body.text, his);
   assert.equal(of(saved, "reply").at(-1)!.body.say, say);
+});
+
+/** Dropped on the window from the Finder. */
+async function drop(app: App, ...files: string[]) {
+  const cdp = await app.page.createCDPSession();
+  const data = { items: [], files, dragOperationsMask: 1 };
+  for (const type of ["dragEnter", "dragOver", "drop"] as const)
+    await cdp.send("Input.dispatchDragEvent", { type, x: 700, y: 300, data });
+}
+/** The box holds this many photos, and none is on its way. */
+const boxed = (app: App, n: number) =>
+  app.page.waitForFunction(
+    (n) =>
+      !document.querySelector(".comp .sd") &&
+      [...document.querySelectorAll<HTMLImageElement>(".comp button:not([popover]) img")].filter(
+        (i) => i.naturalWidth,
+      ).length === n,
+    { polling: 20 },
+    n,
+  );
+
+test("J12 a topic is merged into another while he writes on it: his words and photo go with it", async () => {
+  const page = join(desk, "half.png");
+  w.photo(page, ["A x = 0"]);
+  const ask = { topics: ["kernel"], text: "Which x solve A x = 0?", answer: "0" };
+  const events = [
+    ...w.taught(folder),
+    w.event(tue5, "la/kernel", "reply", { to: [], say: "", ask }),
+  ];
+  let letGo = () => {};
+  const [merge, told] = changes("la", { merge: [{ from: "kernel", into: "rank" }] });
+  const held = async () => {
+    await new Promise<void>((r) => (letGo = r));
+    return merge as Step;
+  };
+  const both = "one pivot\nx = t(2, -1), so";
+  await journey({ day: tue5, events, tutor: script(held, told!) }, async (app) => {
+    await visit(app, "Rank of a matrix");
+    await app.page.keyboard.type("one pivot");
+    await press(app, "Escape");
+    await shows(app, "What are we studying today?");
+    await send(app, "kernel and rank are one topic");
+    await visit(app, "Kernel");
+    await drop(app, page);
+    await boxed(app, 1);
+    await app.page.keyboard.type("x = t(2, -1), so");
+    letGo();
+    await shows(app, "Rank of a matrix", ".bar b");
+    await boxed(app, 1);
+    assert.equal(await box(app), both);
+    await app.kill();
+    await app.start(tue5);
+    await visit(app, "Rank of a matrix");
+    await boxed(app, 1);
+    assert.equal(await box(app), both, "once, and kept");
+  });
+});
+
+test("J12 his handwriting: a sideways HEIC killed before sending, and photos pasted, chosen and taken out", async () => {
+  const [page, sideways, words] = ["page.png", "sideways.heic", "words.pdf"].map((f) =>
+    join(desk, f),
+  ) as [string, string, string];
+  const lines = ["R2 - 2 R1 = (0 0)", "one pivot", "so rank A = 1"];
+  w.photo(page, lines);
+  w.photo(sideways, lines, true);
+  fs.writeFileSync(words, w.pdf(["Not a picture."]), "latin1");
+  let let_go = () => {};
+  const tutor = async (ask: Ask): Promise<Step> => {
+    await new Promise<void>((r) => (let_go = r));
+    return { reply: { marks: ask.said.map(w.right), say: "Read.", ask: w.Q3 } };
+  };
+  const kept: string[][] = [];
+  let seen: string[][] = [];
+  const x = { day: tue5, events: w.taught(folder), tutor };
+  const saved = await journey(x, async (app) => {
+    const look = () => kept.push(print(join(app.data, "photos")).map((f) => f.split(" ")[1]!));
+    const reply = async (calls: number) => {
+      while (app.asks.length < calls) await sleep(20);
+      await sleep(50);
+      let_go();
+      await settled(app);
+    };
+    await first(app, "Start Rank of a matrix");
+    await drop(app, sideways);
+    await boxed(app, 1);
+    await app.kill();
+    await app.start(tue5);
+    await first(app, "Start Rank of a matrix");
+    await boxed(app, 1);
+    look();
+    assert.equal(app.asks.length, 0, "it is his until he sends it");
+    await press(app, "Enter"); // alone, without a word
+    await app.page.waitForFunction(() => {
+      const his = document.querySelector(".u:has(img)");
+      return his && !his.getAnimations().length; // it has left the box and come to rest
+    });
+    await boxed(app, 0);
+    await app.page.click(".u .photos button");
+    await app.page.waitForSelector(".u :popover-open img");
+    await press(app, "Escape");
+    assert.equal(await app.page.$(":popover-open"), null);
+    assert(await app.page.$(".lesson .live"), "Escape closed the photo and stopped nothing");
+    assert.equal(await app.page.evaluate(() => document.activeElement!.id), "ink");
+    await reply(1);
+
+    await app.page.evaluate((b64) => {
+      const files = new DataTransfer();
+      const png = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      files.items.add(new File([png], "image.png", { type: "image/png" }));
+      const paste = { clipboardData: files, bubbles: true, cancelable: true };
+      document.getElementById("ink")!.dispatchEvent(new ClipboardEvent("paste", paste));
+    }, fs.readFileSync(page).toString("base64"));
+    await boxed(app, 1);
+    const [chooser] = await Promise.all([
+      app.page.waitForFileChooser(),
+      press(app, "Shift", "Meta", "p"),
+    ]);
+    await chooser.accept([sideways, words]);
+    await shows(app, "That is not a picture Chiron can read.", ".tools");
+    app.out = app.out.replace("Error occurred in handler for 'photo'", "refused, as it should be");
+    await boxed(app, 2);
+    await app.page.hover(".comp .photos span:nth-child(2)");
+    await app.page.click(".comp .photos span:nth-child(2) .x");
+    await boxed(app, 1);
+    look();
+    await app.page.keyboard.type("as before");
+    await drop(app, page);
+    await press(app, "Enter"); // it is still on its way
+    await shows(app, "as before", ".u");
+    await reply(2);
+    await app.kill();
+    await app.start(tue5);
+    await first(app, "Rank of a matrix");
+    await send(app, "and why?");
+    await reply(3);
+    look();
+    seen = app.asks.map((a) => a.photos);
+    assert.match(app.asks[2]!.text, /^\[m\d+\] him: as before \(2 photos\)$/m);
+  });
+  const mine = of(saved, "said").slice(2);
+  assert.deepEqual(
+    mine.map(({ body: { text, photos } }) => [text, photos?.length]),
+    [
+      ["", 1],
+      ["as before", 2],
+      ["and why?", undefined],
+    ],
+  );
+  assert.deepEqual(
+    kept.map((k) => k.length),
+    [1, 2, 3],
+    "taken out, it is off the disk too",
+  );
+  assert.deepEqual(seen[0], kept[0]);
+  assert.deepEqual(
+    [seen[1]!.length, seen[2]],
+    [2, seen[1]],
+    "a new Claude gets the last ones again",
+  );
+  assert.deepEqual([...seen[0]!, ...seen[1]!].sort(), kept[2]!.sort(), "each as it is on disk");
 });
 
 test("30 kills, from before Return to after the reply: no answer lost, none doubled", async () => {

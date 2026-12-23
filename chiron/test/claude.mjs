@@ -1,15 +1,17 @@
 // A scripted `claude`: it speaks the stream protocol of the SDK's own copy (recorded on 22 December 2026, SDK 0.3.355)
 // and asks drive.ts, over a socket, what to reply. One line there is one model call here.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import net from "node:net";
 import readline from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 
+// Never a real one, which a test by hand would then hold.
+const account = /^invented-\S+/.exec(process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "")?.[0];
 const socket = net.connect(process.argv[2]).on("error", () => process.exit(1));
 const answers = readline.createInterface(socket)[Symbol.asyncIterator]();
 const ask = async (x) => {
   socket.write(
-    `${JSON.stringify({ pid: process.pid, env: Object.keys(process.env), args: process.argv.slice(3), ...x })}\n`,
+    `${JSON.stringify({ pid: process.pid, account, env: Object.keys(process.env), args: process.argv.slice(3), ...x })}\n`,
   );
   const { value, done } = await answers.next();
   return done ? process.exit(1) : JSON.parse(value);
@@ -43,7 +45,7 @@ const result = (x) =>
   });
 
 let server;
-let tool;
+let [reply, course] = []; // the app's two tools
 let size = 15_000; // characters of prompt so far; the built-in tools' own schemas come first
 let stop = () => {};
 let used = () => {}; // the app's answer to the tool call
@@ -94,7 +96,7 @@ function fail(why, until) {
   });
 }
 
-async function turn(text) {
+async function turn(text, photos) {
   let stopped = false;
   const cut = new Promise((r) => {
     stop = () => {
@@ -107,7 +109,7 @@ async function turn(text) {
     type: "system",
     subtype: "init",
     cwd: process.cwd(),
-    tools: [tool],
+    tools: [reply, course],
     mcp_servers: [{ name: server, status: "connected" }],
     model: "claude-opus-5-6",
     permissionMode: "dontAsk",
@@ -115,14 +117,20 @@ async function turn(text) {
     apiKeySource: "none",
   });
   requesting();
-  for (let refused; ; requesting()) {
-    size += (refused ?? text).length;
-    const step = await Promise.race([ask({ text, refused, tokens: Math.round(size / 3) }), cut]);
+  let also; // another call in the same message
+  for (let back; ; requesting()) {
+    size += (back ?? text).length;
+    const step =
+      also ??
+      (await Promise.race([ask({ text, photos, back, tokens: Math.round(size / 3) }), cut]));
     if (stopped) break;
+    also = step.also;
     if (step.fail === "died") process.exit(1);
     if (step.fail) return fail(step.fail, step.until);
     const id = `msg_${randomUUID()}`;
-    const call = { type: "tool_use", id: `toolu_${randomUUID()}`, name: tool, input: step.reply };
+    const name = step.course ? course : reply;
+    const input = step.course ?? { change: false, ...step.reply };
+    const call = { type: "tool_use", id: `toolu_${randomUUID()}`, name, input };
     const message = {
       id,
       type: "message",
@@ -138,7 +146,7 @@ async function turn(text) {
     });
     event({ type: "content_block_stop", index: 0 });
     event({ type: "content_block_start", index: 1, content_block: { ...call, input: {} } });
-    const json = JSON.stringify(step.reply);
+    const json = JSON.stringify(input);
     size += json.length;
     for (let i = 0; i < json.length && !stopped; i += 16) {
       event({
@@ -158,8 +166,8 @@ async function turn(text) {
       used = r;
     });
     const params = {
-      name: tool.split("__")[2],
-      arguments: step.reply,
+      name: name.split("__")[2],
+      arguments: input,
       _meta: { "claudecode/toolUseId": call.id },
     };
     out({
@@ -179,8 +187,8 @@ async function turn(text) {
     });
     event({ type: "message_stop" });
     say("user", [{ type: "tool_result", tool_use_id: call.id, content, is_error: isError }]);
-    if (_meta?.["claude/endTurn"]) return result({});
-    refused = content[0].text;
+    if (_meta?.["claude/endTurn"] && !also) return result({});
+    back = content[0].text;
   }
   say("user", [{ type: "text", text: "[Request interrupted by user]" }]);
   result({ subtype: "error_during_execution", is_error: true });
@@ -194,14 +202,20 @@ for await (const line of readline.createInterface(process.stdin)) {
     const { content } = m.message;
     const text =
       typeof content === "string" ? content : content.map((b) => b.text ?? "").join("\n");
-    last = last.then(() => turn(text));
+    const photos = [content]
+      .flat()
+      .flatMap((b) =>
+        b.type === "image"
+          ? [createHash("sha256").update(b.source.data, "base64").digest("hex")]
+          : [],
+      );
+    last = last.then(() => turn(text, photos));
   }
   if (m.type !== "control_request") continue;
   if (m.request.subtype === "initialize") {
-    [[server, tool]] = Object.entries(m.request.sdkMcpServerManifests).map(([k, v]) => [
-      k,
-      `mcp__${k}__${v.toolsListResult.tools[0].name}`,
-    ]);
+    const [[name, { toolsListResult }]] = Object.entries(m.request.sdkMcpServerManifests);
+    server = name;
+    [reply, course] = toolsListResult.tools.map((t) => `mcp__${name}__${t.name}`);
     size += line.length;
   }
   const response =

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PageId } from "../api.ts";
 import { Icon } from "./icons.tsx";
 import { ink, useKey } from "./keys.ts";
+import { Photos } from "./photos.tsx";
 import { set, useStore } from "./store.ts";
 
 type How = { sure?: "guess" | "sure"; about?: string };
@@ -46,12 +47,20 @@ function tidy(box: HTMLTextAreaElement) {
   type(found[2]);
 }
 
-export function Box({ page }: { page: PageId }) {
+/** `on`: what he clicked to write here, when it says more than the page does. */
+export function Box({ page, on }: { page: PageId; on?: string }) {
   const lesson = useStore((s) => (s.screen.at === "page" ? s.screen.page : undefined));
-  const draft = useStore((s) => (lesson ?? s.today).draft);
+  const course = useStore((s) => (s.screen.at === "course" ? s.screen.course : undefined));
+  const draft = useStore((s) => (lesson ?? course ?? s.today).draft);
+  const asks = useStore((s) => s.today.asks);
   const box = useRef<HTMLTextAreaElement>(null);
-  const [any, setAny] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+  const [typed, setTyped] = useState(false);
+  const [note, setNote] = useState("");
+  const [coming, setComing] = useState(0); // photos on their way to disk
+  const landed = useRef(Promise.resolve(true)); // whether all that came last were pictures
+  const photos = lesson?.photos ?? [];
+  const any = typed || !!photos.length;
   const live = lesson?.turns.some((t) => t.live);
   const { chiron } = window;
 
@@ -61,26 +70,67 @@ export function Box({ page }: { page: PageId }) {
     box.current!.value = text;
     box.current!.focus({ preventScroll: true });
     box.current!.scrollTop = box.current!.scrollHeight;
-    setAny(!!text.trim());
+    setTyped(!!text.trim());
   }, [page]);
+  const moved = lesson?.moved;
+  useLayoutEffect(() => {
+    if (!moved) return;
+    const el = box.current!;
+    const { value, selectionStart: at } = el;
+    el.value = value ? `${value}\n${moved}` : moved;
+    if (value) el.setSelectionRange(at, at); // he may be in the middle of it
+    wrote(el.value, true);
+  }, [moved]);
   useEffect(() => {
     const back = () =>
       document.activeElement === document.body && ink()?.focus({ preventScroll: true });
     addEventListener("focus", back);
     return () => removeEventListener("focus", back);
   }, []);
+  useEffect(() => {
+    if (!lesson) return;
+    const drag = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      if (e.type === "drop") add(e.dataTransfer.files);
+    };
+    for (const type of ["dragover", "drop"] as const) addEventListener(type, drag);
+    return () => {
+      for (const type of ["dragover", "drop"] as const) removeEventListener(type, drag);
+    };
+  }, [page]);
 
-  function wrote(text: string) {
+  /** One after another, so that they keep their order. */
+  function add(list: FileList) {
+    const files = [...list].map((f) => f.bytes()); // the list empties itself
+    setNote("");
+    setComing((n) => n + 1);
+    landed.current = landed.current.then(async () => {
+      try {
+        await chiron.photo(page, await Promise.all(files));
+        return true;
+      } catch {
+        setNote("That is not a picture Chiron can read.");
+        return false;
+      } finally {
+        setComing((n) => n - 1);
+      }
+    });
+    box.current?.focus({ preventScroll: true });
+  }
+
+  function wrote(text: string, took?: true) {
     written.get(page)!.text = text;
-    chiron.draft(page, text);
-    setAny(!!text.trim());
+    chiron.draft(page, text, took);
+    setTyped(!!text.trim());
   }
   async function send(sure?: How["sure"]) {
+    if (!any && !coming) return;
+    if (coming && !(await landed.current)) return; // he meant to send it with the photo
     const w = written.get(page)!;
     if (w.sent?.on) return;
     const { text } = w;
-    if (!text.trim()) return;
-    const about = text.startsWith(DISPUTE) ? w.about : undefined;
+    const about = text.startsWith(DISPUTE) ? w.about : on;
     const how = { ...(sure && { sure }), ...(about && { about }) };
     // The same words again are the same message: main may have kept them although its answer was lost.
     const same = w.sent?.text === text && w.sent.how.sure === sure;
@@ -90,10 +140,10 @@ export function Box({ page }: { page: PageId }) {
       await chiron.say(sent.id, page, text.trim(), how);
     } catch {
       sent.on = false;
-      return setFailed(true);
+      return setNote("Not saved. Return tries again.");
     }
     w.sent = w.about = undefined;
-    setFailed(false);
+    setNote("");
     set({ writing: false });
     // Only what he sent leaves the box. Words typed since then stay.
     if (!w.text.startsWith(text)) return;
@@ -104,16 +154,23 @@ export function Box({ page }: { page: PageId }) {
     const at = Math.max(0, el.selectionStart - text.length);
     el.value = w.text;
     el.setSelectionRange(at, at);
-    setAny(!!w.text.trim());
+    setTyped(!!w.text.trim());
   }
   const hint = () => (lesson?.canHint ? void chiron.hint(page) : false);
   useKey("send", () => void send());
   useKey("guess", () => void send("guess"));
   useKey("sure", () => void send("sure"));
+  const pick = () => (lesson ? file.current!.click() : false);
+  const discard = (id: string) => {
+    void chiron.discard(page, id);
+    box.current!.focus({ preventScroll: true }); // the button he pressed goes with the photo
+  };
   useKey("hint", hint);
+  useKey("photo", pick);
 
   return (
     <div className="comp">
+      <Photos ids={photos} discard={discard} coming={!!coming} />
       <textarea
         id="ink"
         ref={box}
@@ -121,7 +178,13 @@ export function Box({ page }: { page: PageId }) {
         spellCheck={false}
         autoComplete="off"
         placeholder={
-          !lesson ? "Ask about today" : lesson.closed ? "Ask about this page" : "Your answer"
+          lesson
+            ? lesson.closed
+              ? "Ask about this page"
+              : "Your answer"
+            : course
+              ? "When is the exam, or what changed?"
+              : (asks ?? "Ask, or tell me what changed")
         }
         onInput={(e) => {
           const el = e.currentTarget;
@@ -132,8 +195,30 @@ export function Box({ page }: { page: PageId }) {
           wrote(el.value);
           if (lesson && !live && el.value) set({ writing: true });
         }}
+        onPaste={(e) => {
+          const { files } = e.clipboardData;
+          if (!lesson || !files.length) return;
+          e.preventDefault();
+          add(files);
+        }}
       />
       <div className="tools">
+        {lesson && (
+          <button type="button" className="tl" title="Photo  ⇧⌘P" onClick={pick}>
+            <Icon of="photo" size={18} />
+          </button>
+        )}
+        <input
+          ref={file}
+          type="file"
+          accept="image/*,.heic,.heif"
+          multiple
+          hidden
+          onChange={(e) => {
+            add(e.currentTarget.files!);
+            e.currentTarget.value = ""; // so that the same one can be chosen again
+          }}
+        />
         {lesson && !lesson.closed && (
           <button
             type="button"
@@ -145,7 +230,7 @@ export function Box({ page }: { page: PageId }) {
           </button>
         )}
         <span className="r">
-          {failed && <span>Not saved. Return tries again.</span>}
+          {note && <span>{note}</span>}
           {lesson && !lesson.closed && (
             <button
               type="button"

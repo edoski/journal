@@ -1,5 +1,7 @@
 // Invented courses. Day one is Monday 4 January 2027.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Course, Day, Event } from "../src/core/log.ts";
 
@@ -29,15 +31,45 @@ export const PAGE = `<!doctype html><html><head><title>secret</title><style>p { 
 <script>const secret = "<p>null space</p>";</script>${"<p>Rows and columns of a table.</p>\n".repeat(200)}
 <h2 data-x="a > b">The null&nbsp;space of \\(A &lt; B\\) &amp; its <em>basis</em></h2><p>Solve \\(Ax = 0\\).</p></body></html>`;
 
-/** An invented T3 Code in this home, holding a token. */
-export function t3(home: string): string {
-  const [account, name] = ["claudeAgent", "CLAUDE_CODE_OAUTH_TOKEN"].map((s) =>
-    Buffer.from(s).toString("base64url"),
-  );
-  const dir = join(home, ".t3/userdata/secrets");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `provider-env-${account}-${name}.bin`), "invented-token-Qx7\n");
+/** An invented T3 Code in this home, with a token for each account. The first is its own default, whose token this is. */
+export function t3(home: string, names = ["Ada"]): string {
+  const dir = join(home, ".t3/userdata");
+  mkdirSync(join(dir, "secrets"), { recursive: true });
+  const name = "CLAUDE_CODE_OAUTH_TOKEN";
+  const accounts = names.map((displayName, i) => {
+    const id = i ? `claude-${i}` : "claudeAgent";
+    const [account, of] = [id, name].map((s) => Buffer.from(s).toString("base64url"));
+    const file = join(dir, "secrets", `provider-env-${account}-${of}.bin`);
+    writeFileSync(file, `invented-token-Qx7${i || ""}\n`);
+    return [id, { driver: "claudeAgent", enabled: true, displayName, environment: [{ name }] }];
+  });
+  const providerInstances = { ...Object.fromEntries(accounts), codex: { driver: "codex" } };
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({ providerInstances }));
   return "invented-token-Qx7";
+}
+
+/** A photographed page of handwriting: a PNG, or, held sideways, a camera's HEIC with the note that says so. */
+export function photo(path: string, lines: string[], sideways = false) {
+  const draw = `
+const page = new Canvas(${sideways ? "4032, 3024" : "3024, 4032"});
+${sideways ? "page.translate(0, 3024); page.rotate(-Math.PI / 2);" : ""}
+page.fillStyle = "#e9e5da"; page.fillRect(0, 0, 3024, 4032);
+page.fillStyle = "#26324f"; page.font = "150px BradleyHandITCTT-Bold";
+${JSON.stringify(lines)}.forEach((line, i) => page.fillText(line, 220, 420 + i * 330));
+new Output(page, "drawn.${sideways ? "jpg" : "png"}").addToQueue();`;
+  const dir = mkdtempSync(join(tmpdir(), "chiron-draw-"));
+  const sips = (...args: string[]) => execFileSync("/usr/bin/sips", args, { stdio: "ignore" });
+  writeFileSync(join(dir, "draw.js"), draw);
+  sips("-j", join(dir, "draw.js"), "-o", dir);
+  if (sideways) {
+    const jpeg = readFileSync(join(dir, "drawn.jpg"));
+    // EXIF, one entry: orientation 6, to be turned a quarter clockwise.
+    const exif = "ffe100224578696600004d4d002a00000008000101120003000000010006000000000000";
+    const noted = [jpeg.subarray(0, 2), Buffer.from(exif, "hex"), jpeg.subarray(2)];
+    writeFileSync(join(dir, "noted.jpg"), Buffer.concat(noted));
+    sips("-s", "format", "heic", join(dir, "noted.jpg"), "--out", path);
+  } else copyFileSync(join(dir, "drawn.png"), path);
+  rmSync(dir, { recursive: true });
 }
 
 /** A PDF of plain text. */
