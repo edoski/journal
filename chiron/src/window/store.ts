@@ -77,7 +77,20 @@ async function read() {
   moved = false;
 }
 
+/** Main reads it, and Home says how far. */
+export const folder = async (...dropped: File[]) =>
+  (await chiron.folder(...dropped)) && go({ at: "home" });
+
+/** He has moved on from what a finished reading had to say, if it was on this screen. */
+export function away() {
+  const { screen, today } = state;
+  const { over, course, id } = today.notice ?? {};
+  if (over && (screen.at === "home" || (screen.at === "course" && screen.course.id === course)))
+    chiron.heed("away", id);
+}
+
 export function go(to: Place): Promise<void> {
+  if (to.at !== "home" || state.screen.at !== "home") away();
   const course = to.at === "page" ? courseOf(to.page) : to.at === "course" ? to.course : undefined;
   readNote();
   set({ finding: false, scope: state.scope === course ? course : undefined });
@@ -118,5 +131,12 @@ export async function start() {
   }).observe({ type: "paint", buffered: true });
   chiron.onChanged(read);
   chiron.onWords((w) => set({ words: { ...state.words, [w.page]: w } }));
+  for (const type of ["dragover", "drop"] as const)
+    addEventListener(type, (e) => {
+      const { files, types } = e.dataTransfer!;
+      if (state.screen.at === "page" || !types.includes("Files")) return; // in a lesson the box takes photos
+      e.preventDefault();
+      if (type === "drop") folder(...files);
+    });
   addEventListener("resize", () => set({ width: innerWidth, height: innerHeight }));
 }

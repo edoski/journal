@@ -4,7 +4,7 @@ import type { PageId } from "../api.ts";
 import { Icon } from "./icons.tsx";
 import { ink, useKey } from "./keys.ts";
 import { Photos } from "./photos.tsx";
-import { set, useStore } from "./store.ts";
+import { away, set, useStore } from "./store.ts";
 
 type How = { sure?: "guess" | "sure"; about?: string };
 interface Writing {
@@ -136,6 +136,7 @@ export function Box({ page, on }: { page: PageId; on?: string }) {
     const same = w.sent?.text === text && w.sent.how.sure === sure;
     const sent = { id: same ? w.sent!.id : crypto.randomUUID(), text, how, on: true };
     w.sent = sent;
+    away();
     try {
       await chiron.say(sent.id, page, text.trim(), how);
     } catch {

@@ -4,6 +4,7 @@ process.on("uncaughtException", (e) => {
   process.exit(1);
 });
 const { ChildProcess } = require("node:child_process");
+const { existsSync, readFileSync } = require("node:fs");
 const net = require("node:net");
 const { app, BrowserWindow, dialog, Menu, Notification } = require("electron");
 
@@ -21,7 +22,15 @@ for (const [of, name] of [
 
 app.setActivationPolicy("prohibited");
 Notification.isSupported = () => false;
+Notification.prototype.show = function () {
+  console.log(`[notification] ${this.body}`);
+};
 dialog.showErrorBox = (...said) => console.error(...said);
+// The folder a test picks: its path, in a file of the test's own.
+const picks = `${process.env.HOME}/../picks`;
+dialog.showOpenDialog = async () => ({
+  filePaths: existsSync(picks) ? [readFileSync(picks, "utf8")] : [],
+});
 const away = (win) => {
   win.setOpacity(0);
   win.setIgnoreMouseEvents(true);

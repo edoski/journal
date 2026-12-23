@@ -1,8 +1,9 @@
 // Claude on this Mac: the program, all it is told about the Mac, and one plain line when it cannot answer.
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { Day } from "../core/log.ts";
 
 /** The SDK's own copy, which install.sh puts in the app. */
 export const executable = () =>
@@ -47,6 +48,9 @@ export function lost(picked?: string): Why | undefined {
   return { is: all ? "gone" : "unread" };
 }
 
+/** T3 Code has another account he could use. */
+export const others = (x: App) => !!accounts()?.some((a) => a.id !== (x.account?.() ?? DEFAULT));
+
 /** The year-long token T3 Code holds for an account, read as each Claude starts and kept nowhere. */
 function token(home: string, id: string): string | undefined {
   const [account, name] = [id, TOKEN].map((s) => Buffer.from(s).toString("base64url"));
@@ -88,9 +92,33 @@ export function environment(
   };
 }
 
+export interface App {
+  home: string; // the app's folder: his photos, and Claude's own
+  claude?: string;
+  account?(): string | undefined; // the one he picked, T3's default until then
+  day(): Day;
+  changed(): void;
+}
+/** What every Claude the app starts has in common, and the file that tells this one what it is for. */
+export function launch(x: App, prompt: string): Options {
+  const cwd = join(x.home, "empty"); // for one without a folder
+  mkdirSync(cwd, { recursive: true });
+  return {
+    model: "claude-opus-5-6",
+    systemPrompt: readFileSync(join(import.meta.dirname, prompt), "utf8"),
+    permissionMode: "dontAsk", // reading inside its folders needs no asking; anything else is refused
+    strictMcpConfig: true,
+    settingSources: [],
+    persistSession: false,
+    env: environment(join(x.home, "claude"), x.account?.()),
+    pathToClaudeCodeExecutable: x.claude ?? executable(),
+    cwd,
+  };
+}
+
 export type Why =
   | { is: "limit"; until?: number }
-  | { is: "offline" | "signed out" | "stopped" | "gone" | "unread" };
+  | { is: "offline" | "signed out" | "stopped" | "gone" | "unread" | "shut" };
 
 /** What a message says about why Claude cannot answer. It is only a reason once the turn has failed. */
 export function reason(m: SDKMessage): Why | undefined {
@@ -110,7 +138,16 @@ export function reason(m: SDKMessage): Why | undefined {
   return undefined;
 }
 
-/** `until` is in Unix seconds. `others`: T3 Code has another account he could use. */
+/** The reason so far: the first to say "limit" also says until when. */
+export function heard(m: SDKMessage, why: Why): Why {
+  const said = reason(m);
+  return said && said.is !== why.is ? said : why;
+}
+/** It is over, or would wait for hours. */
+export const ended = (m: SDKMessage) =>
+  m.type === "result" || (m.type === "system" && m.subtype === "api_retry" && !!m.usage_limit);
+
+/** `until` is in Unix seconds. */
 export function trouble(why: Why, answered: boolean, others: boolean, now = new Date()): string {
   const at = why.is === "limit" && why.until ? new Date(why.until * 1000) : undefined;
   const time = at?.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -124,6 +161,7 @@ export function trouble(why: Why, answered: boolean, others: boolean, now = new 
     stopped: "Claude stopped before it finished.",
     gone: "The Claude account you picked is no longer in T3 Code.",
     unread: "T3 Code’s accounts can’t be read just now.",
+    shut: "Its folder can’t be opened.",
   }[why.is];
   const act =
     why.is === "gone"

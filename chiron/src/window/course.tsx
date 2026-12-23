@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import type { Course as Course_, PageId, Topic } from "../api.ts";
 import { Box } from "./box.tsx";
 import { across, arcLayout, drop, lights, lineHeight, wholeLayout } from "./graph.ts";
-import { useReply } from "./home.tsx";
+import { heed, Said, useReply } from "./home.tsx";
 import { ink, useKey } from "./keys.ts";
 import { Prose } from "./prose.tsx";
 import { go, useStore } from "./store.ts";
@@ -15,6 +15,7 @@ const open = (page: PageId) => go({ at: "page", page });
 /** The exams, to read. A click makes one a line to write on, and what he writes there may change anything. */
 function Exams({ course: { id, exams, short, draft, turns, trouble } }: { course: Course_ }) {
   const { chiron } = window;
+  const notice = useStore((s) => s.today.notice);
   const [at, setAt] = useState(0); // the line he clicked
   const [writing, write] = useState(!!draft);
   useKey("leave", () => (writing ? write(false) : false));
@@ -58,6 +59,11 @@ function Exams({ course: { id, exams, short, draft, turns, trouble } }: { course
       ) : (
         asks && <div className="line">{line}</div>
       )}
+      {notice?.course === id && (
+        <div className="line">
+          <Said notice={notice} />
+        </div>
+      )}
     </>
   );
 }
@@ -65,10 +71,12 @@ function Exams({ course: { id, exams, short, draft, turns, trouble } }: { course
 export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
   const { arcs, topics } = course;
   const here = topics.find((t) => t.here);
-  const [arc, setArc] = useState(
+  const [picked, setArc] = useState(
     () => (topics.find((t) => t.page === topic) ?? here ?? topics.find((t) => !t.state))?.arc ?? 0,
   );
+  const arc = Math.min(picked, arcs.length - 1); // he may just have left out all of the last one
   const [look, setLook] = useState<PageId>();
+  const notice = useStore((s) => s.today.notice);
   const height = useStore((s) => s.height);
   const room = useStore((s) => s.width - (s.folded ? 0 : s.side) - 96);
   const width = Math.min(1120, room) - 340;
@@ -93,6 +101,7 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
   useKey("send", () => {
     if (ink()?.value.trim()) return false;
     if (course.trouble) return void window.chiron.retry(course.id);
+    if (notice?.course === course.id && notice.act === "heed") return heed(notice);
     if (!ink() && here) open(here.page);
   });
 

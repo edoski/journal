@@ -26,6 +26,14 @@ interface Named {
   exam?: string; // "8 Feb", or "8 Feb?" until he confirms it
   finished?: true; // every exam of it is passed
 }
+/** What the app itself has to say. */
+export interface Notice {
+  text: string; // md
+  act?: "heed" | "open"; // what a click does, and Return: `heed`, or its course opens
+  course?: string; // the one it is about
+  id?: string; // the reading it tells of: a click beside it stops that one
+  over?: boolean; // it has ended: this goes once he has moved on, or with Escape
+}
 export interface Today {
   heading: string;
   rows: Row[]; // one per course: what needs him now, in order
@@ -38,7 +46,7 @@ export interface Today {
   turns: Turn[]; // today's exchanges typed on Home; the last one shows
   trouble?: string;
   asks?: string; // about an exam whose day has passed: Home's box answers it
-  notice?: { text: string; act?: "restore" };
+  notice?: Notice;
 }
 export interface His {
   id: string;
@@ -134,7 +142,11 @@ export interface Chiron {
   photo(page: PageId, files: Uint8Array[]): Promise<void>;
   /** Out of the draft, and off the disk. */
   discard(page: PageId, photo: string): Promise<void>;
-  restore(): Promise<void>;
+
+  /** Reads a course from a folder, or what is new in one he has: Home's notice says how far. False: he chose none. */
+  folder(...dropped: File[]): Promise<boolean>; // without one, the Mac's own panel asks
+  /** Does what Home's notice offers, stops the reading it tells of, or puts away the line of one that is over. */
+  heed(how: "act" | "stop" | "away", id?: string): Promise<void>;
 
   onChanged(then: () => void): () => void; // the record changed: read again
   onWords(then: (words: Words) => void): () => void;

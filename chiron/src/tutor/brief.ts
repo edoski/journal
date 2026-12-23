@@ -107,7 +107,7 @@ const notes = (c: Course) =>
   Object.entries(c.notes).flatMap(([k, v]) => (typeof v === "string" ? [`${k}: ${v}`] : []));
 
 /** A course as it can be changed: by its ids, in study order. Without `whole`, only its exams. */
-function map(id: string, c: Course, events: readonly Event[], whole = true): string {
+export function map(id: string, c: Course, events: readonly Event[], whole = true): string {
   const exams = Object.entries(c.sittings).map(([k, s]) => {
     const when = s.confirmed ?? s.options.toSorted().join(" or ");
     const sure = s.passed ? ", passed" : s.confirmed ? ", confirmed" : when && ", not confirmed";

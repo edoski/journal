@@ -26,6 +26,9 @@ export const lastDay = (s: Sitting, day: Day) =>
     .at(-1);
 
 export const studied = (c: Course) => Object.keys(c.topics).filter((t) => !c.topics[t]!.out);
+/** Its arcs, without those that hold nothing to study. */
+export const arcs = (c: Course) =>
+  c.chapters.filter((x) => studied(c).some((t) => x.topics.includes(t)));
 /** Every exam that asks for it is passed, so it rests for good. */
 export function over(c: Course, topic: string) {
   const asking = Object.values(c.sittings).filter((s) => s.topics.includes(topic));

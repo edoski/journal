@@ -5,7 +5,7 @@ import type { PageId, Row } from "../api.ts";
 import { Icon } from "./icons.tsx";
 import { useKey } from "./keys.ts";
 import { Prose } from "./prose.tsx";
-import { courseOf, go, set, useStore } from "./store.ts";
+import { courseOf, folder, go, set, useStore } from "./store.ts";
 
 const open = (page: PageId) => go({ at: "page", page });
 
@@ -67,6 +67,11 @@ export function Side() {
     go({ at: "course", course: id });
   };
 
+  const fresh = () => {
+    setMenu(false);
+    folder();
+  };
+
   useKey("row", (n) => list[n - 1] && open(list[n - 1]!.page));
 
   return (
@@ -108,6 +113,9 @@ export function Side() {
                   </button>
                 ),
             )}
+            <button type="button" onClick={fresh}>
+              New course from a folder…
+            </button>
           </Menu>
         )}
         <div className="sscroll">
@@ -132,7 +140,7 @@ export function Side() {
               </button>
             );
           })}
-          {!list.length && <div className="snone">Done for today</div>}
+          {!list.length && !!today.courses.length && <div className="snone">Done for today</div>}
           <div className="sgap" />
           {shelf(
             "Coming back",

@@ -323,7 +323,7 @@ test("he is told what each change did, and undo puts it back", () => {
     [{ topics: { rank: { title: "Rank" } } }, "T is now called Rank."],
     [
       { topics: { trace: { title: "Trace", needs: ["rank"], arc: "Numbers" } } },
-      "The arcs are now Maps, Numbers. Trace is now in Numbers.",
+      "New arc Numbers: Trace.",
     ],
     [{ topics: { systems: { out: "He knows it" } } }, "T is left out."],
     [{ topics: { kernel: { needs: ["systems", "rank"] } } }, "T now needs T and T first."],
@@ -757,6 +757,10 @@ test("the page he is on stays open when its topic is left out", () => {
   assert.equal(see(w, 5).turns.length, 2);
   assert.deepEqual([see(w, 5).open, w.rows(5).map((r) => r.topic)], [undefined, ["systems"]]);
   assert.equal(courseView(w.ev, d2(5), "la", calm).topics.length, 2);
+  w.change(5, { topics: { kernel: { arc: "Lab" } } });
+  assert.deepEqual(courseView(w.ev, d2(5), "la", calm).arcs, ["Maps", "Lab"]);
+  w.change(5, { topics: { kernel: { out: "Only in the lab." } } });
+  assert.deepEqual(courseView(w.ev, d2(5), "la", calm).arcs, ["Maps"], "it holds nothing to study");
 });
 test("what the window gets never holds an answer, a stored question or a question's topics", () => {
   const w = world();

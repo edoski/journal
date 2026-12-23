@@ -127,6 +127,7 @@ async function turn(text, photos) {
     also = step.also;
     if (step.fail === "died") process.exit(1);
     if (step.fail) return fail(step.fail, step.until);
+    if (step.found) return result({ structured_output: step.found });
     const id = `msg_${randomUUID()}`;
     const name = step.course ? course : reply;
     const input = step.course ?? { change: false, ...step.reply };
@@ -213,9 +214,9 @@ for await (const line of readline.createInterface(process.stdin)) {
   }
   if (m.type !== "control_request") continue;
   if (m.request.subtype === "initialize") {
-    const [[name, { toolsListResult }]] = Object.entries(m.request.sdkMcpServerManifests);
-    server = name;
-    [reply, course] = toolsListResult.tools.map((t) => `mcp__${name}__${t.name}`);
+    const [own] = Object.entries(m.request.sdkMcpServerManifests ?? {});
+    server = own?.[0]; // none for a call that reads a file: it has no tools
+    [reply, course] = own?.[1].toolsListResult.tools.map((t) => `mcp__${server}__${t.name}`) ?? [];
     size += line.length;
   }
   const response =
