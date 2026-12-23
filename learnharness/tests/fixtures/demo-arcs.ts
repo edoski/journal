@@ -1,4 +1,4 @@
-/** The demo seed's courses with arcs (the logbook seed, `SEED_ARCS=1`), as course maps: each arc's topics in study
+/** The demo seed's courses with arcs (`SEED_ARCS=1`), as course maps: each arc's topics in study
  *  order, what each topic needs, and each arc's entry (the earlier arcs' topics its own need). */
 import type { ArcHandle, CourseMap, CourseMapArc, CourseMapEdge, CourseMapTopic, TopicHandle } from "../../src/core/index.ts";
 

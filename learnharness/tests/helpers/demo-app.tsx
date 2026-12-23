@@ -1,6 +1,6 @@
 /**
- * The whole app in this process, over the Logbook's seeded demo world
- * (`~/.config/logbook/adapters/journal/seed`, 8 Nov 2026): the real
+ * The whole app in this process, over the seeded demo world
+ * (scripts/demo-seed.mjs, 8 Nov 2026): the real
  * engine on a fresh copy of the world, every `/api` route the pages fetch
  * answered by its own handler, the server's event bus wired into the
  * window's channel, and the pages mounted inside the app shell with its
@@ -25,13 +25,12 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import type { CalendarEntry } from "../../components/calendar/calendar-facts.ts";
 import type { CalendarListing, ChatListItem } from "../../src/core/index.ts";
+import { SEED } from "../../scripts/demo-seed.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** The journal checkout this app lives in: its `learning` is the engine. */
 const REPO = path.resolve(HERE, "../../..");
 const API = path.resolve(HERE, "../../app/api");
-/** The Logbook's demo world seed (`seed.sh`), or another one named by `LH_DEMO_SEED`. */
-export const SEED = process.env.LH_DEMO_SEED ?? path.join(os.homedir(), ".config", "logbook", "adapters", "journal", "seed");
 
 /** The interpreter with the engine's packages: the app's own setting, else
  *  the checkout's `.venv`, else its main worktree's (a worktree has none). */
@@ -44,7 +43,7 @@ function enginePython(): string | null {
 	return candidates.find((p): p is string => !!p && fs.existsSync(p)) ?? null;
 }
 
-/** Whether the Logbook's seed is here. It lives outside this repository, so CI never has it. */
+/** Whether the seed is here. It lives outside this repository, so CI never has it. */
 export const hasDemoSeed = (): boolean => fs.existsSync(path.join(SEED, "seed.sh"));
 
 /** Why the demo world can't be seeded here, or null when it can. */
@@ -157,7 +156,7 @@ export async function openDemoApp(day = "2026-11-08") {
 	// what a run saves stays in it. Unset, every run seeds its own.
 	const kept = process.env.LH_DEMO_WORLD;
 	const real = kept ? path.resolve(kept) : fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lh-demo-app-")));
-	// The world is seeded, and so registered, through a link to its folder, as every Logbook environment on the
+	// The world is seeded, and so registered, through a link to its folder, as every world on the
 	// cloud box is (`/Users/edo` links to `/home/edo`): a course read by its folder's own path then counted twice in
 	// the plan every course shares, and the calendar and the course pages showed another plan than Home's rows
 	// (round 20, B1), which a world spelled by its real path never showed.
