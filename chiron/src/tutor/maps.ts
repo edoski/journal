@@ -3,8 +3,6 @@ import { randomUUID } from "node:crypto";
 import { type Dirent, existsSync, realpathSync } from "node:fs";
 import { glob, readdir, stat } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
-import { ReadableStream } from "node:stream/web";
-import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import type { Notice } from "../api.ts";
 import { apply, told } from "../core/course.ts";
@@ -13,8 +11,8 @@ import type { Course, Day, Event, Record_ } from "../core/log.ts";
 import { read } from "../core/review.ts";
 import { fold, list } from "../core/views.ts";
 import { map } from "./brief.ts";
-import { type App, ended, heard, launch, lost, others, trouble, type Why } from "./claude.ts";
-import { isPdf, pagesOf, picture, readable } from "./pages.ts";
+import { type App, type Ask, asking, type Content, others, trouble, type Why } from "./claude.ts";
+import { isPdf, pagesOf, picture, readable, spans } from "./pages.ts";
 
 const [FILES, PAGES] = [80, 3000]; // more is not one course
 const LONG = 200; // pages: of a longer file only its contents, and how each page begins
@@ -66,46 +64,12 @@ export async function look(folder: string, has: readonly string[] = []) {
   return { files, unread };
 }
 
-type Block = Exclude<SDKUserMessage["message"]["content"], string>[number];
-type Ask = <T>(content: Block[], shape: z.ZodType<T>) => Promise<T>;
-/** A Claude with no tools, no folder and one turn. When there is no answer, why is thrown. */
-export const asking =
-  (x: App, stop: AbortController): Ask =>
-  async (content, shape) => {
-    let why: Why = lost(x.account?.()) ?? { is: "stopped" };
-    if (why.is !== "stopped" || stop.signal.aborted) throw why;
-    const message = { role: "user" as const, content };
-    const said = { type: "user" as const, parent_tool_use_id: null, message };
-    const run = query({
-      prompt: new ReadableStream({ start: (to) => to.enqueue(said) }), // open to the end: without the app it dies
-      options: {
-        ...launch(x, "map.md"),
-        effort: "medium", // high found the same, no sooner
-        tools: [],
-        maxTurns: 1,
-        outputFormat: { type: "json_schema", schema: z.toJSONSchema(shape, { target: "draft-7" }) },
-        abortController: stop,
-      },
-    });
-    try {
-      for await (const m of run) {
-        why = heard(m, why);
-        if (m.type === "result" && "structured_output" in m)
-          return shape.parse(m.structured_output);
-        if (ended(m)) break;
-      }
-    } catch {
-      // It said why before it died, or it was stopped.
-    }
-    throw why;
-  };
-
 /** What one file holds: every page goes as its text or, when it has none, as a picture. */
 export async function readFile(ask: Ask, { path, pages: total }: File): Promise<Found> {
   const [long, pdf] = [total > LONG, isPdf(path)];
   const head = `The file ${JSON.stringify(basename(path))}, ${total} pages${long ? ": its contents, and how each page begins" : ""}.`;
   const parts: Found[] = [];
-  let [own, room, pictures]: [Block[], number, number] = [[], 0, 0];
+  let [own, room, pictures]: [Content, number, number] = [[], 0, 0];
   const send = async () => {
     parts.push(await ask([{ type: "text", text: head }, ...own], found));
     [own, room, pictures] = [[], 0, 0];
@@ -125,8 +89,8 @@ export async function readFile(ask: Ask, { path, pages: total }: File): Promise<
   await send();
   const topics = parts.flatMap((p) =>
     p.topics.map(({ at, ...t }) => {
-      const real = [...at.matchAll(/(\d+)(?:\s*[-–]\s*(\d+))?/g)].flatMap(([, a, b = a]) => {
-        const [from, to] = [Number(a), Math.min(Number(b), total)];
+      const real = spans(at).flatMap(([from, last]) => {
+        const to = Math.min(last, total);
         return from < 1 || from > to ? [] : from === to ? from : `${from}-${to}`; // a page it does not have
       });
       return { ...t, at: pdf ? (real.length ? `p. ${real.join(", ")}` : "") : at };
@@ -172,6 +136,7 @@ export function grow(x: Joining, m: z.infer<typeof made>): Course {
     // The tutor starts with the first few, so a lecture goes before what the topic has. Two may be one by now.
     const has = topics[key]?.refs ?? now.topics[key]?.refs ?? [];
     const refs = [...cited(lectures), ...has, ...cited(files.slice(lectures.length))];
+    if (!refs.length) continue; // no file treats it: Claude made it up
     topics[key] = { refs };
     if (now.topics[key]) continue;
     // An arc he renamed meanwhile is the one that holds its topics.
@@ -262,9 +227,10 @@ export function createReader(
     };
     /** What cannot be read: named once, when it is new, with what to do about it. */
     const missing = () => {
-      const said: string[] = JSON.parse(x.record.kept(`unread/${course}`) ?? "[]");
+      const key = `unread/${course}`;
+      const said: string[] = JSON.parse(x.record.kept(key) ?? "[]");
+      if (course) x.record.keep(key, JSON.stringify(unread));
       const fresh = unread.filter((f) => !said.includes(f)).map((f) => basename(f));
-      if (course) x.record.keep(`unread/${course}`, JSON.stringify(unread));
       const save = `Save ${fresh.length > 1 ? "them" : "it"} as PDF.`;
       return fresh.length ? ` Not read: ${list(fresh)}. ${save}` : "";
     };
@@ -308,24 +274,6 @@ export function createReader(
       return line ?? (files ? `${title} has ${many(files.length, "new file")}.` : moved(title));
     }
 
-    async function work(key: string, what: () => Promise<void>) {
-      live.add(key);
-      try {
-        await what();
-      } catch (e) {
-        const gone: Why | undefined = existsSync(folder) ? undefined : { is: "shut" };
-        const cause = (e as Why).is ? (e as Why) : gone;
-        const at = files?.findIndex((f) => f.key === key) ?? -1;
-        // Unread by us, or twice by Claude: it is this file.
-        if (at >= 0 && (!cause || (cause.is === "stopped" && died.has(key))))
-          unread.push(files!.splice(at, 1)[0]!.file);
-        else why = cause ?? { is: "stopped" };
-        if (cause?.is === "stopped") died.add(key);
-      }
-      live.delete(key);
-      save();
-    }
-
     async function join() {
       const none = { notes: {}, sources: {}, topics: {}, chapters: [], sittings: {} };
       const base = maps().get(course ?? "") ?? { title, folder, ...none };
@@ -334,7 +282,7 @@ export function createReader(
       const joined = await joinFiles(ask, as(course));
       if (stop.signal.aborted) return;
       let id = course ?? slug(joined.title);
-      while (!course && maps().has(id)) id += "-2";
+      while (!course && (maps().has(id) || id === "home")) id += "-2"; // "home" is a page of the app
       const before = maps().get(id);
       const map = grow(as(id), joined);
       const [own, out] = [studied(map).length, Object.values(map.topics).filter((t) => t.out)];
@@ -348,6 +296,27 @@ export function createReader(
       x.ready(said);
     }
 
+    /** One file, or the joining of them all. */
+    async function work(f?: File) {
+      const key = f?.key ?? "join";
+      live.add(key);
+      try {
+        if (f) found[key] = await readFile(ask, f);
+        else await join();
+      } catch (e) {
+        const shut: Why | undefined = existsSync(folder) ? undefined : { is: "shut" };
+        const cause = (e as Why).is ? (e as Why) : shut;
+        // Unread by us, or twice by Claude: it is this file.
+        if (f && (!cause || (cause.is === "stopped" && died.has(key)))) {
+          files = files?.filter((x) => x.key !== key);
+          unread.push(f.file);
+        } else why = cause ?? { is: "stopped" };
+        if (cause?.is === "stopped") died.add(key);
+      }
+      live.delete(key);
+      save();
+    }
+
     return {
       id,
       search,
@@ -355,11 +324,8 @@ export function createReader(
       go() {
         if (!files || why || line || x.busy()) return;
         const left = files.filter((f) => !found[f.key] && !live.has(f.key));
-        if (!left.length && !live.size) void work("join", join);
-        for (const f of left.slice(0, 4 - live.size))
-          void work(f.key, async () => {
-            found[f.key] = await readFile(ask, f);
-          });
+        if (!left.length && !live.size) void work();
+        for (const f of left.slice(0, 4 - live.size)) void work(f);
       },
       act: () => void (!line && search(folder)),
       stop() {

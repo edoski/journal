@@ -87,7 +87,8 @@ test("the joining: what is wrong goes back once, a date is never confirmed, a pa
   const mean = { title: "Mean", arc: "One", from: ["f1.1", "f2.1", "f3.1"], needs: [] };
   const variance = { ...mean, title: "Variance", from: ["f3.2"], needs: ["mean"], out: "No" };
   const written = { title: "Written", options: ["2026-02-04", "2027-02-04"], confirmed: true };
-  const right = { title: "Statistics", topics: { mean, variance }, exams: { written } };
+  const ghost = { ...mean, title: "Home", from: [], out: "No" }; // from no file
+  const right = { title: "Statistics", topics: { mean, variance, ghost }, exams: { written } };
   const asked: string[] = [];
   const answers = [{ ...right, topics: { mean: { ...mean, needs: ["nothing"] } } }, right];
   const ask: Ask = async (content, shape) => {
@@ -102,6 +103,7 @@ test("the joining: what is wrong goes back once, a date is never confirmed, a pa
   assert.deepEqual(cited, ["L1.pdf", "sheet.pdf", "book.pdf"], "lectures first");
   assert.deepEqual(c.sittings.written!.options, ["2027-02-04"]);
   assert(!c.sittings.written!.confirmed && c.topics.variance!.out);
+  assert.deepEqual(Object.keys(c.topics), ["mean", "variance"], "nothing made up");
 
   // New files on it, while he moves the mean to another arc.
   const course = (map: Course) => w.event("2027-01-04", "stats", "course", { map });

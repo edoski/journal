@@ -1,74 +1,71 @@
 // One turn of the tutor. A process is only working memory: what it needs is in the record, so any can be dropped.
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { ReadableStream } from "node:stream/web";
-import {
-  createSdkMcpServer,
-  query,
-  type SDKMessage,
-  type SDKUserMessage,
-  tool,
-} from "@anthropic-ai/claude-agent-sdk";
-import type { PageId, Words } from "../api.ts";
+import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
+import type { PageId } from "../api.ts";
 import { apply, type Patch, patch, told } from "../core/course.ts";
 import type { Course, Day, Event } from "../core/log.ts";
-import { marked, page as meaning, pageOf, place, turnId } from "../core/page.ts";
+import { marked, place, turnId } from "../core/page.ts";
 import { read } from "../core/review.ts";
-import { mark } from "../core/views.ts";
+import type { Words } from "../core/views.ts";
 import { courses, home, names, news, opening, photos } from "./brief.ts";
-import { type App, ended, heard, launch, lost, others, trouble, type Why } from "./claude.ts";
-import { badMarks, clean, line, type Reply, refusals, reply, unclaimed } from "./tools.ts";
-import { type Shown, shown } from "./words.ts";
+import {
+  type App,
+  empty,
+  ended,
+  heard,
+  launch,
+  lost,
+  others,
+  trouble,
+  type Why,
+} from "./claude.ts";
+import { badMarks, line, type Reply, refusals, reply, unclaimed } from "./tools.ts";
+import { mended, type Shown, shown } from "./words.ts";
 
 const KEPT = 3; // live processes: his page, the one before it, and Home or the next row
 const FILES = ["Read", "Grep", "Glob"]; // where he keeps a course's sources, and nowhere else
 const WEB = ["WebSearch", "WebFetch"];
+const NOTHING: Shown = { marks: [], say: "" }; // this very object, until he can read something of the reply
 const isLesson = (page: PageId) => page.includes("/"); // not Home, nor a course's own page
 const CHANGE = `Changes a course he told you about. Send only what changes; all else stays.
 Only what he said, never a guess: if his words fit two courses, exams, topics or dates, even when one seems likelier, or that date has passed, ask him instead.
 A date he states is confirmed; "maybe", or two dates, is not. A day without its month is in the month of the date it replaces, else the next one ahead.`;
 
-interface Live {
-  day: Day;
+/** The Claude of one page. */
+interface Live extends ReturnType<typeof launch> {
+  page: PageId;
+  day: Day; // it was started on; "" once what it was told is old
   fresh: boolean; // it has not been told about the page
   courses?: string; // as Home last told them
-  send(content: SDKUserMessage["message"]["content"]): void;
-  close(): void;
+  busy?: boolean; // it takes no message until it has ended the last one
+  turn?: Turn; // until its reply is saved
 }
 interface Turn {
-  live: Live;
+  page: PageId;
   day: Day;
   to: string[]; // fixed as it starts: what it answers, and the reply's id
-  rows: Event[]; // the page as it starts
+  rows: readonly Event[]; // the page as it starts
   changed: string; // what was saved for these messages, in the app's words
   more?: string; // and what is new in a folder
-  shown: Shown;
+  shown: Shown; // what he can read of the reply so far
   why: Why;
   refused?: true;
   failed?: boolean; // the last change was refused
-  saved?: true;
 }
 
 export function createTutor(
   x: App & {
     record: { events(): readonly Event[]; add(e: Event): boolean };
-    words(w: Words): void;
     more?(course: string): Promise<string>; // reads what is new in its folder: the line he reads
   },
 ) {
   const lives = new Map<PageId, Live>(); // the page he opened last is last
-  const turns = new Map<PageId, Turn>();
   const troubles = new Map<PageId, string>();
-  /** Home has no course. */
-  const look = (page: PageId): { rows: Event[]; course?: Course } => {
-    const { rows, maps } = read(x.record.events(), x.day());
-    return {
-      rows: rows.filter((e) => pageOf(e) === page),
-      course: maps.get(place(page).course),
-    };
-  };
+  const now = () => read(x.record.events(), x.day());
+  const courseOf = (page: PageId) => now().maps.get(place(page).course); // Home has none
 
-  function add(page: PageId, turn: Turn, id: string, own: Pick<Event, "kind" | "body">) {
+  function add(turn: Turn, id: string, own: Pick<Event, "kind" | "body">, page = turn.page) {
     const at = new Date().toISOString();
     try {
       return x.record.add({ ...own, id, at, day: turn.day, ...place(page) } as Event);
@@ -91,76 +88,52 @@ export function createTutor(
   }
 
   function open(page: PageId): Live {
-    const { course } = look(page);
-    const own = launch(x, isLesson(page) ? "tutor.md" : "home.md");
-    if (course?.folder && existsSync(course.folder)) own.cwd = course.folder;
-    const dirs = Object.values(course?.sources ?? {}).map((s) =>
-      dirname(resolve(own.cwd!, s.path)),
-    );
-    let put!: (m: SDKUserMessage) => void;
-    const said = new ReadableStream<SDKUserMessage>({
-      start: (to) => {
-        put = (m) => to.enqueue(m);
-      },
-    });
-    const save = async (r: object) => finish(page, live, r as Reply);
+    const course = courseOf(page);
+    const cwd = [course?.folder, empty(x)].find((dir) => dir && existsSync(dir))!;
+    const dirs = Object.values(course?.sources ?? {}).map((s) => dirname(resolve(cwd, s.path)));
+    const save = async (r: object) => finish(live, r as Reply);
     const about = "The one thing he sees. Ends your turn.";
     const tools = [
       isLesson(page) ? tool("reply", about, reply, save) : tool("reply", about, line, save),
-      tool("course", CHANGE, patch, async (p) => change(page, live, p as Patch)),
+      tool("course", CHANGE, patch, async (p) => change(live, p as Patch)),
     ];
-    const run = query({
-      prompt: said,
-      options: {
-        ...own,
-        effort: "high",
-        tools: isLesson(page) ? [...FILES, ...WEB] : [],
-        allowedTools: [...WEB, "mcp__app__reply", "mcp__app__course"],
-        additionalDirectories: [...new Set(dirs)].filter((dir) => existsSync(dir)),
-        mcpServers: { app: createSdkMcpServer({ name: "app", tools, alwaysLoad: true }) },
-        includePartialMessages: true,
-      },
+    const own = launch(x, isLesson(page) ? "tutor.md" : "home.md", {
+      cwd,
+      effort: "high",
+      tools: isLesson(page) ? [...FILES, ...WEB] : [],
+      allowedTools: [...WEB, "mcp__app__reply", "mcp__app__course"],
+      additionalDirectories: [...new Set(dirs)].filter((dir) => existsSync(dir)),
+      mcpServers: { app: createSdkMcpServer({ name: "app", tools, alwaysLoad: true }) },
+      includePartialMessages: true,
     });
-    const live: Live = {
-      day: x.day(),
-      fresh: true,
-      send: (content) =>
-        put({ type: "user", parent_tool_use_id: null, message: { role: "user", content } }),
-      close: () => run.close(),
-    };
-    void listen(page, live, run);
+    const live: Live = { ...own, page, day: x.day(), fresh: true };
+    void listen(live);
     return live;
   }
 
-  async function listen(page: PageId, live: Live, run: AsyncIterable<SDKMessage>) {
-    let json = "";
-    let replying = false;
-    const mine = () => {
-      const turn = turns.get(page);
-      return turn?.live === live ? turn : undefined;
-    };
+  async function listen(live: Live) {
+    let json: string | undefined; // the reply, while it is being written
     try {
-      for await (const m of run) {
-        const turn = mine();
-        if (!turn) continue;
-        turn.why = heard(m, turn.why);
-        if (ended(m)) end(page, turn);
+      for await (const m of live.run) {
+        const { turn } = live;
+        if (turn) turn.why = heard(m, turn.why);
+        if (live.busy && ended(m)) end(live);
         if (m.type !== "stream_event") continue;
         const e = m.event;
         if (e.type === "content_block_start") {
-          json = "";
-          replying = e.content_block.type === "tool_use" && e.content_block.name.endsWith("reply");
+          const { content_block: block } = e;
+          json = block.type === "tool_use" && block.name.endsWith("reply") ? "" : undefined;
         } else if (e.type === "content_block_delta" && e.delta.type === "input_json_delta") {
-          json += e.delta.partial_json;
-          if (replying && !turn.refused && !turn.saved) show(page, turn, json);
+          if (json !== undefined) json += e.delta.partial_json;
+          if (json && turn && !turn.refused) show(turn, json);
         }
       }
     } catch {
       // It said why before it died, or it was closed.
     }
-    if (lives.get(page) === live) lives.delete(page);
-    const turn = mine();
-    if (turn) end(page, turn);
+    if (lives.get(live.page) !== live) return; // closed
+    lives.delete(live.page);
+    if (live.busy) end(live);
   }
 
   /** What he can read of the reply so far, as the saved one will be read: nothing he sees changes when it lands. */
@@ -168,61 +141,54 @@ export function createTutor(
     ({ id: turnId(to), kind: "reply", body: { to, ...shown } }) as Event & { kind: "reply" };
 
   /** Marks are checked before he sees them. The words stay unsaved, and may still be replaced. */
-  function show(page: PageId, turn: Turn, json: string) {
-    const now = shown(json);
-    if (!now) return;
-    const marks = now.marks.map((m) => ({ ...m, of: names(turn.rows).long(m.of) }));
+  function show(turn: Turn, json: string) {
+    const all = shown(json);
+    if (!all) return;
+    const marks = all.marks.map((m) => ({ ...m, of: names(turn.rows).long(m.of) }));
     const words = {
-      ...now,
-      say: honest(page, turn, now),
+      ...all,
+      say: honest(turn, all),
       marks: badMarks(marks, turn.to, turn.rows).length ? [] : marks,
     };
     if (JSON.stringify(words) === JSON.stringify(turn.shown)) return;
     turn.shown = words;
-    const own = unsaved(turn);
-    const after = marked([...turn.rows, own]);
-    x.words({
-      page,
-      turn: own.id,
-      say: tell(page, turn, words),
-      ask: words.ask?.text,
-      marks: Object.fromEntries(
-        after.filter((a) => words.marks.some((m) => m.of === a.id)).map((a) => [a.id, mark(a)]),
-      ),
-    });
+    x.changed();
   }
 
   /**
    * The tutor's words, without a change it only claims. In a lesson signs change and rows are swapped, so there it is
    * looked for only when a change was asked for and none was saved.
    */
-  const honest = (page: PageId, turn: Turn, r: { say: string; change?: boolean }) =>
-    isLesson(page) && !turn.failed && (!r.change || turn.changed) ? r.say.trim() : unclaimed(r.say);
+  const honest = (turn: Turn, r: { say: string; change?: boolean }) =>
+    isLesson(turn.page) && !turn.failed && (!r.change || turn.changed)
+      ? r.say.trim()
+      : unclaimed(r.say);
 
   /** What he reads: first what was changed, or that nothing was, which only the app says. */
-  function tell(page: PageId, turn: Turn, r: { say: string; change?: boolean }) {
+  function tell(turn: Turn, r: { say: string; change?: boolean }) {
     const fact = turn.changed || ((turn.failed || r.change) && "Nothing was changed.");
-    return [fact, r.say].filter(Boolean).join(isLesson(page) ? "\n\n" : " ");
+    return [fact, r.say].filter(Boolean).join(isLesson(turn.page) ? "\n\n" : " ");
   }
 
+  /** What a tool says back. It ends the turn, unless `how` says something else. */
   const answer = (text: string, how: object = { _meta: { "claude/endTurn": true } }) => ({
     content: [{ type: "text" as const, text }],
     ...how,
   });
 
   /** Applied to the course as it is at this moment, checked, and saved whole. */
-  async function change(page: PageId, live: Live, { read: more, ...p }: Patch) {
-    const turn = turns.get(page);
-    if (turn?.live !== live || turn.saved) return answer("This turn is over.");
-    if (!more || Object.keys(p).length > 2)
+  async function change({ turn }: Live, { read: more, ...p }: Patch) {
+    if (!turn) return answer("This turn is over.");
+    const edits = Object.keys(p).length > 2; // more than its course and why
+    if (!more || edits)
       try {
         const events = x.record.events();
         const map = apply(events, x.day(), p);
         const gone = Object.values(map.topics).flatMap((t) => t.was ?? []);
-        if (gone.some((t) => turns.has(`${p.course}/${t}`)))
+        if (gone.some((t) => lives.get(`${p.course}/${t}`)?.busy))
           throw new Error("he is on that topic’s page, so merge the other topic into it");
         const id = `${turnId(turn.to)}/${events.length}`;
-        if (!add(p.course, turn, id, { kind: "course", body: { map, why: p.why } }))
+        if (!add(turn, id, { kind: "course", body: { map, why: p.why } }, p.course))
           throw new Error("the disk is full");
         turn.failed = false;
         renew(p.course);
@@ -242,22 +208,19 @@ export function createTutor(
     );
   }
 
-  function finish(page: PageId, live: Live, { change, ...raw }: Reply & { change?: boolean }) {
-    const turn = turns.get(page);
-    if (turn?.live !== live || turn.saved) return answer("This turn is over.");
+  function finish(live: Live, { change, ...raw }: Reply & { change?: boolean }) {
+    const { page, turn } = live;
+    if (!turn) return answer("This turn is over.");
     const { long, hide } = names(turn.rows);
-    const read = clean(
-      {
-        ...raw,
-        marks: (raw.marks ?? []).map((m) => ({ ...m, of: long(m.of) })),
-        ...(raw.forget && { forget: raw.forget.map(long) }),
-      },
-      turn.rows,
-    );
-    const own = honest(page, turn, { say: read.say, change });
+    const read: Reply = mended({
+      ...raw,
+      marks: (raw.marks ?? []).map((m) => ({ ...m, of: long(m.of) })),
+      ...(raw.forget && { forget: raw.forget.map(long) }),
+    });
+    const own = honest(turn, { say: read.say, change });
     const claims = !turn.changed && own !== read.say.trim();
-    const r = { ...read, say: tell(page, turn, { say: own, change: change || claims }) };
-    const topics = new Set(Object.keys(look(page).course?.topics ?? {}));
+    const r = { ...read, say: tell(turn, { say: own, change: change || claims }) };
+    const topics = new Set(Object.keys(courseOf(page)?.topics ?? {}));
     const bad = refusals(r, turn.to, turn.rows, topics);
     if (claims && !turn.refused)
       bad.push(
@@ -269,102 +232,98 @@ export function createTutor(
       const again = `Not saved: ${why}. Send the whole reply again, with only that corrected.`;
       return answer(again, { isError: true });
     }
-    if (
-      !bad.length &&
-      add(page, turn, turnId(turn.to), { kind: "reply", body: { ...r, to: turn.to } })
-    ) {
-      turn.saved = true;
-      x.changed();
-    }
-    return answer(turn.saved ? "Saved." : "Not saved.");
+    const body = { ...r, to: turn.to };
+    if (bad.length || !add(turn, turnId(turn.to), { kind: "reply", body }))
+      return answer("Not saved.");
+    live.turn = undefined;
+    x.changed();
+    return answer("Saved.");
   }
 
-  /** The turn is over. Saved, it goes on with what he sent meanwhile; unsaved, it leaves one line and waits. */
-  function end(page: PageId, turn: Turn) {
-    if (turn.saved) {
-      turns.delete(page);
-      return start(page);
+  /** It takes messages again. Saved, it goes on with what he sent meanwhile; unsaved, it leaves one line and waits. */
+  function end(live: Live) {
+    const { page, turn } = live;
+    if (turn) {
+      close(live);
+      return fail(turn, turn.why);
     }
-    cut(page, turn);
-    fail(page, turn.why, turn);
+    live.busy = false;
+    start(page);
   }
 
-  function fail(page: PageId, why: Why, { rows, to }: Pick<Turn, "rows" | "to">) {
+  function fail({ page, rows, to }: Pick<Turn, "page" | "rows" | "to">, why: Why) {
     const said = rows.some((e) => e.kind === "said" && to.includes(e.id));
     troubles.set(page, [changes(to), trouble(why, said, others(x))].filter(Boolean).join(" "));
     x.changed();
   }
 
-  /** It ends unsaved. What he had read of it is kept, and counts as help; what it was answering stays owed. */
-  function cut(page: PageId, turn: Turn) {
-    const { to, shown } = turn;
-    const say = [shown.say, shown.ask?.text].filter(Boolean).join("\n\n");
-    if (say) add(page, turn, `cut:${to[0]}:${Date.now()}`, { kind: "cut", body: { to, say } });
-    turns.delete(page);
-    close(page);
-  }
-
-  function close(page: PageId) {
-    lives.get(page)?.close();
+  /** What he had read of a reply that is not saved is kept, and counts as help; what it was answering stays owed. */
+  function close(live: Live) {
+    const { page, turn } = live;
+    if (turn) {
+      const { to, shown } = turn;
+      const say = [shown.say, shown.ask?.text].filter(Boolean).join("\n\n");
+      if (say) add(turn, `cut:${to[0]}:${Date.now()}`, { kind: "cut", body: { to, say } });
+    }
+    live.turn = undefined;
+    live.busy = false; // whatever it still says ends nothing
+    live.run.close();
     lives.delete(page);
   }
 
   // He picked another account, or this course changed: its tutors know the old one, and a merge renames his messages.
-  // What is idle goes now; where a reply is on its way, the next turn starts from the record.
+  // The next turn on each page starts from the record.
   function renew(course?: string) {
-    for (const [page, live] of [...lives]) {
-      if (course && !(isLesson(page) && place(page).course === course)) continue;
-      if (turns.has(page)) live.day = "";
-      else close(page);
-    }
+    for (const live of lives.values())
+      if (!course || (isLesson(live.page) && place(live.page).course === course)) live.day = "";
   }
 
-  /** He is on this page, or about to be. */
-  function warm(page: PageId): Live {
-    if (lives.get(page)?.day !== x.day() && !turns.has(page)) close(page);
-    const live = lives.get(page) ?? open(page);
-    lives.delete(page);
-    lives.set(page, live);
-    for (const old of [...lives.keys()].slice(0, -KEPT)) if (!turns.has(old)) close(old);
-    return live;
+  /** He is on this page, or about to be. Nothing comes back when Claude could not even be started. */
+  function warm(page: PageId): Live | undefined {
+    const old = lives.get(page);
+    if (old && !old.busy && old.day !== x.day()) close(old);
+    try {
+      const live = lives.get(page) ?? open(page);
+      lives.delete(page);
+      lives.set(page, live);
+      for (const other of [...lives.values()].slice(0, -KEPT)) if (!other.busy) close(other);
+      return live;
+    } catch {
+      return undefined;
+    }
   }
 
   function start(page: PageId) {
-    if (turns.has(page)) return;
-    const { rows } = look(page);
-    const to = meaning(rows).owed;
+    if (lives.get(page)?.busy) return;
+    const { rows, owed: to } = now().page(page);
     if (!to.length) return;
     const away = lost(x.account?.());
-    if (away) return fail(page, away, { rows, to });
-    let live: Live;
-    try {
-      live = warm(page);
-    } catch {
-      return fail(page, { is: "stopped" }, { rows, to }); // Claude could not even be started
-    }
+    const live = away ? undefined : warm(page);
+    if (!live) return fail({ page, rows, to }, away ?? { is: "stopped" });
     const turn: Turn = {
-      live,
+      page,
       day: x.day(),
       to,
       rows,
       changed: changes(to),
-      shown: { marks: [], say: "" },
+      shown: NOTHING,
       why: { is: "stopped" },
     };
-    turns.set(page, turn);
+    live.turn = turn;
+    live.busy = true;
     troubles.delete(page);
     x.changed();
-    void ask(page, turn).catch(() => turns.get(page) === turn && end(page, turn));
+    void ask(live, turn).catch(() => live.turn === turn && end(live));
   }
 
-  async function ask(page: PageId, { live, day, to, rows, changed }: Turn) {
+  async function ask(live: Live, { page, day, to, rows, changed }: Turn) {
     const events = x.record.events();
     const all = isLesson(page) ? undefined : courses(events, day, page);
     const parts = all
       ? [all !== live.courses && all, home(events, day, page, to)]
       : [live.fresh ? await opening(events, day, page, to) : news(rows, to, day)];
     if (changed) parts.push(`Already done for this, and not to be done again: ${changed}`);
-    if (turns.get(page)?.live !== live) return; // stopped while it was reading
+    if (lives.get(page) !== live) return; // stopped while it was reading
     const text = parts.filter(Boolean).join("\n\n");
     live.send([{ type: "text", text }, ...photos(x.home, rows, to, live.fresh)]);
     live.fresh = false;
@@ -372,38 +331,39 @@ export function createTutor(
   }
 
   return {
-    warm(page: PageId) {
-      try {
-        warm(page);
-      } catch {
-        // `start` says so, once he needs it.
-      }
-    },
+    warm: (page: PageId) => void warm(page),
     start,
     /** The reply he is reading, while it is not saved. */
     seen(page: PageId) {
-      const turn = turns.get(page);
-      return turn && !turn.saved && (turn.shown.say || turn.shown.ask) ? unsaved(turn) : undefined;
+      const turn = lives.get(page)?.turn;
+      return turn && (turn.shown.say || turn.shown.ask) ? unsaved(turn) : undefined;
+    },
+    words(page: PageId): Words | undefined {
+      const turn = lives.get(page)?.turn;
+      if (!turn || turn.shown === NOTHING) return undefined;
+      const marks = marked([...turn.rows, unsaved(turn)]).filter((a) => turn.to.includes(a.id));
+      return { say: tell(turn, turn.shown), ask: turn.shown.ask?.text, marks };
     },
     async stop(page: PageId) {
-      const turn = turns.get(page);
-      if (!turn || turn.saved) return;
-      cut(page, turn);
+      const live = lives.get(page);
+      const turn = live?.turn;
+      if (!live || !turn) return;
+      close(live);
       const say = turn.changed || "Stopped. Nothing was changed."; // he stopped the reply, not the change
       // Outside a lesson he took back what he asked. In one, his answer still waits for its mark.
       if (!isLesson(page))
-        add(page, turn, turnId(turn.to), { kind: "reply", body: { to: turn.to, say } });
+        add(turn, turnId(turn.to), { kind: "reply", body: { to: turn.to, say } });
       else if (turn.changed) troubles.set(page, say);
-      this.warm(page);
+      warm(page);
       x.changed();
     },
     renew,
     trouble: (page: PageId) => troubles.get(page),
     /** Each page where a reply is on its way, with the messages it answers. */
-    busy: () => new Map([...turns].flatMap(([page, t]) => (t.saved ? [] : [[page, t.to]]))),
+    busy: () =>
+      new Map([...lives.values()].flatMap(({ page, turn }) => (turn ? [[page, turn.to]] : []))),
     quit() {
-      for (const [page, turn] of [...turns]) if (!turn.saved) cut(page, turn);
-      for (const page of [...lives.keys()]) close(page);
+      for (const live of [...lives.values()]) close(live);
     },
   };
 }

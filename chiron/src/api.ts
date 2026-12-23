@@ -1,7 +1,5 @@
 // What the window may ask of main, and what it gets back. The window decides nothing: every text here
 // is finished, except maths and Markdown in the fields marked `md`, which prose.tsx draws.
-import type { Day } from "./core/log.ts";
-
 /** A page's address: "course/topic". Home's own page is "home", and a course's own page is its id alone. */
 export type PageId = string;
 
@@ -15,7 +13,6 @@ export interface Row {
 }
 interface Waiting {
   page: PageId;
-  course: string;
   title: string; // md
   back: string; // "11 Nov"
 }
@@ -34,17 +31,13 @@ export interface Notice {
   id?: string; // the reading it tells of: a click beside it stops that one
   over?: boolean; // it has ended: this goes once he has moved on, or with Escape
 }
-export interface Today {
+export interface Today extends Desk {
   heading: string;
   rows: Row[]; // one per course: what needs him now, in order
-  done: Waiting[]; // finished today
   waiting: Waiting[]; // everything taught that is not due, soonest first
   courses: Named[]; // the nearest exam first
   next?: { page: PageId; title: string }; // the list is done: what he can go on with
   after?: string; // "Tomorrow: a Linear Algebra review."
-  draft: string;
-  turns: Turn[]; // today's exchanges typed on Home; the last one shows
-  trouble?: string;
   asks?: string; // about an exam whose day has passed: Home's box answers it
   notice?: Notice;
 }
@@ -61,59 +54,49 @@ export interface Turn {
   asked?: string; // md: the question he answered, once he has, or while his answer waits for its reply
   hint?: string; // md: the hint he had in front of him
   his: His[];
-  say: string; // md
+  say: string; // md, in whole sentences while `live`
+  ask?: string; // md: the next question so far, while `live`. It never comes with its answer
   live?: true;
 }
-export interface Page {
+/** Where he writes. On Home and on a course's own page `turns` are today's, and the last one shows. */
+export interface Desk {
   page: PageId;
-  course: { id: string; title: string };
-  title: string; // md
+  draft: string;
   turns: Turn[];
+  trouble?: string; // "Claude is at its limit until 17:40. Your answer is saved. Return tries again."
+}
+export interface Page extends Desk {
+  course: string;
+  title: string; // md
   waits: His[]; // sent while a reply was on its way: the next turn answers them
-  /** Always last, above the box. `stamp`: today, when all above it is from before; `hinting`: its hint is on the way. */
-  open?: { id: string; text: string; stamp?: string; hint?: string; hinting?: true }; // text, hint: md
+  /** Always last, above the box. `stamp`: today, when all above it is from before; `hinting`: a hint on its way, so far. */
+  open?: { text: string; stamp?: string; hint?: string; hinting?: string }; // all but stamp: md
   canHint: boolean;
   closed?: { back?: string }; // finished for today: "This comes back on Tuesday 5 January."
   next?: { page: PageId; title: string }; // after it closed
-  draft: string;
   moved?: string; // what he was writing on a topic now merged into this one: the box takes it in
   photos: string[]; // ids: added to the draft, and his until he sends
-  trouble?: string; // "Claude is at its limit until 17:40. Your answer is saved. Return tries again."
 }
 export interface Topic {
   page: PageId;
   title: string; // md
-  needs: PageId[];
+  needs: PageId[]; // one he left out may be among them, and is not in the list
   arc: number;
   state: 0 | 1 | 2; // not started, learning, can do alone
   here: boolean;
   fact?: string; // "Back 11 November", "Due today", "Not due before the exam"
 }
-export interface Course {
-  id: string;
+export interface Course extends Desk {
   title: string;
   exams: string[]; // a line each: "Exam 8 or 22 February, not confirmed"; "No exam date" when there is none
   short: string[]; // md: "At this pace 3 topics won’t fit before 8 February: …"
   arcs: string[]; // titles, in study order
   topics: Topic[]; // in study order
-  // The course's own page: what he writes on its exam line, and the replies. As on Home, the last one shows.
-  draft: string;
-  turns: Turn[];
-  trouble?: string;
-}
-/** The reply as it arrives, whole sentences at a time. `ask` never comes with its answer. */
-export interface Words {
-  page: PageId;
-  turn: string;
-  marks: Record<string, NonNullable<His["mark"]>>; // by his message
-  say: string; // md, so far
-  ask?: string; // md, so far
 }
 export interface Hit {
   title: string; // md
   fact: string;
-  page?: PageId;
-  course?: string;
+  page: PageId;
 }
 
 export interface Chiron {
@@ -148,8 +131,7 @@ export interface Chiron {
   /** Does what Home's notice offers, stops the reading it tells of, or puts away the line of one that is over. */
   heed(how: "act" | "stop" | "away", id?: string): Promise<void>;
 
-  onChanged(then: () => void): () => void; // the record changed: read again
-  onWords(then: (words: Words) => void): () => void;
+  onChanged(then: () => void): () => void; // the record changed, or a reply grew: read again
   onMenu(then: (item: "new" | "find" | "fold") => void): () => void;
 }
 declare global {
@@ -157,5 +139,3 @@ declare global {
     chiron: Chiron;
   }
 }
-
-export type { Day };

@@ -1,13 +1,15 @@
 // Claude on this Mac: the program, all it is told about the Mac, and one plain line when it cannot answer.
 import { mkdirSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { join } from "node:path";
-import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { PassThrough } from "node:stream";
+import {
+  type Options,
+  query,
+  type SDKMessage,
+  type SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
 import type { Day } from "../core/log.ts";
-
-/** The SDK's own copy, which install.sh puts in the app. */
-export const executable = () =>
-  createRequire(import.meta.url).resolve("@anthropic-ai/claude-agent-sdk-darwin-arm64/claude");
 
 const TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
 /** T3 Code's own default account, his until he picks another. */
@@ -94,26 +96,41 @@ export function environment(
 
 export interface App {
   home: string; // the app's folder: his photos, and Claude's own
-  claude?: string;
+  claude?: string; // the SDK's own copy, which install.sh puts in the app, unless a test names another
   account?(): string | undefined; // the one he picked, T3's default until then
   day(): Day;
   changed(): void;
 }
-/** What every Claude the app starts has in common, and the file that tells this one what it is for. */
-export function launch(x: App, prompt: string): Options {
-  const cwd = join(x.home, "empty"); // for one without a folder
-  mkdirSync(cwd, { recursive: true });
-  return {
-    model: "claude-opus-5-6",
-    systemPrompt: readFileSync(join(import.meta.dirname, prompt), "utf8"),
-    permissionMode: "dontAsk", // reading inside its folders needs no asking; anything else is refused
-    strictMcpConfig: true,
-    settingSources: [],
-    persistSession: false,
-    env: environment(join(x.home, "claude"), x.account?.()),
-    pathToClaudeCodeExecutable: x.claude ?? executable(),
-    cwd,
+export type Content = Exclude<SDKUserMessage["message"]["content"], string>[number][];
+export type Ask = <T>(content: Content, shape: z.ZodType<T>) => Promise<T>;
+/** Where a Claude without a folder starts. */
+export function empty(x: App): string {
+  const dir = join(x.home, "empty");
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+/** Starts a Claude: what every one of them has in common, and the file that tells this one what it is for. */
+export function launch(x: App, prompt: string, own: Options) {
+  const asked = new PassThrough({ objectMode: true }); // open to the end: without the app it dies
+  const run = query({
+    prompt: asked,
+    options: {
+      model: "claude-opus-5-6",
+      systemPrompt: readFileSync(join(import.meta.dirname, prompt), "utf8"),
+      permissionMode: "dontAsk", // reading inside its folders needs no asking; anything else is refused
+      strictMcpConfig: true,
+      settingSources: [],
+      persistSession: false,
+      env: environment(join(x.home, "claude"), x.account?.()),
+      pathToClaudeCodeExecutable: x.claude,
+      ...own,
+    },
+  });
+  const send = (content: Content) => {
+    const message = { role: "user", content };
+    asked.write({ type: "user", parent_tool_use_id: null, message } as SDKUserMessage);
   };
+  return { run, send };
 }
 
 export type Why =
@@ -169,3 +186,31 @@ export function trouble(why: Why, answered: boolean, others: boolean, now = new 
       : `Return tries again${why.is === "limit" && others ? ", or pick another account in the menu bar" : ""}.`;
   return `${what}${answered ? " Your answer is saved." : ""} ${act}`;
 }
+
+/** A Claude with no tools, no folder and one turn. When there is no answer, why is thrown. */
+export const asking =
+  (x: App, stop: AbortController): Ask =>
+  async (content, shape) => {
+    let why: Why = lost(x.account?.()) ?? { is: "stopped" };
+    if (why.is !== "stopped" || stop.signal.aborted) throw why;
+    const { run, send } = launch(x, "map.md", {
+      cwd: empty(x),
+      effort: "medium", // high found the same, no sooner
+      tools: [],
+      maxTurns: 1,
+      outputFormat: { type: "json_schema", schema: z.toJSONSchema(shape, { target: "draft-7" }) },
+      abortController: stop,
+    });
+    send(content);
+    try {
+      for await (const m of run) {
+        why = heard(m, why);
+        if (m.type === "result" && "structured_output" in m)
+          return shape.parse(m.structured_output);
+        if (ended(m)) break;
+      }
+    } catch {
+      // It said why before it died, or it was stopped.
+    }
+    throw why;
+  };

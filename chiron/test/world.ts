@@ -1,9 +1,13 @@
-// Invented courses. Day one is Monday 4 January 2027.
+// Invented courses, accounts and answers. Day one is Monday 4 January 2027.
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import type { Course, Day, Event } from "../src/core/log.ts";
+import type { Ask } from "./drive.ts";
 
 /** An event as it was saved, in the order they are made. The clock is the real one: only the day is invented. */
 const start = Date.now() - 3600e3;
@@ -46,6 +50,19 @@ export function t3(home: string, names = ["Ada"]): string {
   const providerInstances = { ...Object.fromEntries(accounts), codex: { driver: "codex" } };
   writeFileSync(join(dir, "settings.json"), JSON.stringify({ providerInstances }));
   return "invented-token-Qx7";
+}
+
+/** A scripted `claude` at this path: `answer` says what it does at each model call. */
+export async function claude(path: string, answer: (ask: Ask) => object | Promise<object>) {
+  const own = [process.execPath, join(import.meta.dirname, "claude.mjs"), `${path}.sock`];
+  const quoted = own.map((s) => `'${s}'`).join(" ");
+  writeFileSync(path, `#!/bin/sh\nexec ${quoted} "$@"\n`, { mode: 0o755 });
+  const server = createServer(async (socket) => {
+    for await (const ask of createInterface(socket.on("error", () => {})))
+      socket.write(`${JSON.stringify(await answer(JSON.parse(ask)))}\n`);
+  });
+  await once(server.listen(`${path}.sock`), "listening");
+  return server.unref(); // a start that fails ends the run instead of hanging it
 }
 
 /** A photographed page of handwriting: a PNG, or, held sideways, a camera's HEIC with the note that says so. */

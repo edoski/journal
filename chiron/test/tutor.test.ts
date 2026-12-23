@@ -1,23 +1,21 @@
 // The tutor's own parts: the words as they arrive, Claude's surroundings, what is refused, and whole turns with the
 // scripted `claude`, without a window.
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type Socket } from "node:net";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import readline from "node:readline";
 import { after, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Words } from "../src/api.ts";
 import { apply } from "../src/core/course.ts";
 import type { Event } from "../src/core/log.ts";
-import { attempts, page, place } from "../src/core/page.ts";
+import { attempts, marked, page, place } from "../src/core/page.ts";
+import { mark, type Words } from "../src/core/views.ts";
 import { opening, photos } from "../src/tutor/brief.ts";
 import { accounts, environment, reason, trouble } from "../src/tutor/claude.ts";
 import { cited, holding, numbers } from "../src/tutor/pages.ts";
-import { clean, type Reply, refusals, unclaimed } from "../src/tutor/tools.ts";
+import { type Reply, refusals, unclaimed } from "../src/tutor/tools.ts";
 import { createTutor } from "../src/tutor/tutor.ts";
-import { repair, sentences, shown } from "../src/tutor/words.ts";
+import { mended, repair, sentences, shown } from "../src/tutor/words.ts";
 import * as w from "./world.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "chiron-tutor-"));
@@ -31,12 +29,17 @@ test("doubled backslashes are halved, and a matrix row is not", () => {
   );
   same("no maths at all");
   const right = String.raw`\[\begin{pmatrix}1&2\\2&4\end{pmatrix} \to \mathbb{R}\] so \(\{x : x\in U\}\)`;
-  assert.equal(repair(right.replaceAll("\\", "\\\\")), right);
   assert.equal(
     repair(String.raw`Take \\(A\in\\mathbb{R}\\) with \(\begin{pmatrix}1\\c_2\end{pmatrix}\)`),
     String.raw`Take \(A\in\mathbb{R}\) with \(\begin{pmatrix}1\\c_2\end{pmatrix}\)`,
   );
   assert.equal(repair(repair(right)), right);
+  const doubled = right.replaceAll("\\", "\\\\");
+  assert.deepEqual(
+    mended({ note: doubled, at: doubled }),
+    { note: right, at: doubled },
+    "`at` is his",
+  );
 });
 
 test("while it is written he sees whole sentences, no half formula, and never what is kept from him", () => {
@@ -204,8 +207,17 @@ test("what cannot be saved is refused, with the reason", () => {
     [{ say: " " }, /both empty/],
   ];
   for (const [r, reason] of bad) assert.match(why(r).join("; "), reason);
-  const at = (at: string) =>
-    clean({ marks: [{ ...w.right("a3"), at }], say: "" }, rows).marks[0]!.at;
+  const at = (where: string) => {
+    const [a] = marked([
+      ...rows,
+      w.event("2027-01-05", "la/rank", "reply", {
+        to: ["a3"],
+        say: "",
+        marks: [{ ...w.mark("a3", "wrong"), at: where }],
+      }),
+    ]).slice(-1);
+    return mark(a!).at;
+  };
   assert.equal(at("both rows"), "both rows");
   assert.equal(at("both the rows"), undefined);
 });
@@ -261,34 +273,29 @@ type Script = ((text: string, back?: string) => Step)[]; // one reply a model ca
 /** A tutor on a small record in memory. */
 async function room(events: Event[], script: Script, more?: () => Promise<string>) {
   const texts: string[] = [];
-  const path = join(dir, `${Math.random()}.sock`);
   let wrong: unknown; // what the script did not expect
-  const talk = async (socket: Socket) => {
-    for await (const l of readline.createInterface(socket.on("error", () => {}))) {
-      const { text, back } = JSON.parse(l);
-      texts.push(text);
-      let step: Step = { fail: "died" };
-      try {
-        const next = script.shift();
-        assert(next, "a model call too many");
-        step = next(text, back);
-      } catch (e) {
-        wrong ??= e;
-      }
-      socket.write(`${JSON.stringify(step)}\n`);
+  const claude = join(dir, `claude-${Math.random()}`);
+  const server = await w.claude(claude, ({ text, back }): Step => {
+    texts.push(text);
+    try {
+      const next = script.shift();
+      assert(next, "a model call too many");
+      return next(text, back);
+    } catch (e) {
+      wrong ??= e;
+      return { fail: "died" };
     }
-  };
-  const server = createServer(talk).listen(path);
-  const claude = join(dir, "claude");
-  const script_ = join(import.meta.dirname, "claude.mjs");
-  writeFileSync(claude, `#!/bin/sh\nexec "${process.execPath}" "${script_}" "${path}"\n`);
-  chmodSync(claude, 0o755);
-  const words: Words[] = [];
+  });
+  const words: (Words & { page: string })[] = []; // each reply as it grew
   const tutor = createTutor({
     record: { events: () => events, add: (e) => !!events.push(e) },
     day: () => "2027-01-05",
-    changed() {},
-    words: (x) => words.push(x),
+    changed() {
+      for (const page of ["home", "la/rank"]) {
+        const now = tutor.words(page);
+        if (now) words.push({ page, ...now });
+      }
+    },
     more,
     claude,
     home: dir,
@@ -307,26 +314,27 @@ async function room(events: Event[], script: Script, more?: () => Promise<string
     }
     if (wrong) throw wrong;
   };
-  return {
-    tutor,
-    texts,
-    words,
-    say(text: string, id = "la/rank", more: { day?: string; about?: string } = {}) {
-      const own = page(events.filter((e) => e.page === place(id).page));
-      const on = (own.open ?? own.next)?.id;
-      const { day = "2027-01-05", about } = more;
-      events.push({ ...w.event(day, id, "said", { text, on, about }, `n${++n}`), ...place(id) });
-      sent.set(`n${n}`, id);
-      tutor.start(id);
-    },
-    until,
-    /** Each of his messages has its reply, or the line that says why not. */
-    told: () =>
-      until(() => {
-        const to = new Set(events.flatMap((e) => (e.kind === "reply" ? e.body.to : [])));
-        return [...sent].every(([id, where]) => to.has(id) || tutor.trouble(where));
-      }),
+  const say = (text: string, id = "la/rank", more: { day?: string; about?: string } = {}) => {
+    const own = page(events.filter((e) => e.page === place(id).page));
+    const on = (own.open ?? own.next)?.id;
+    const { day = "2027-01-05", about } = more;
+    events.push({ ...w.event(day, id, "said", { text, on, about }, `n${++n}`), ...place(id) });
+    sent.set(`n${n}`, id);
+    tutor.start(id);
   };
+  /** Each of his messages has its reply, or the line that says why not. */
+  const told = () =>
+    until(() => {
+      const to = new Set(events.flatMap((e) => (e.kind === "reply" ? e.body.to : [])));
+      return [...sent].every(([id, where]) => to.has(id) || tutor.trouble(where));
+    });
+  /** He says it and waits. What he then reads comes back. */
+  const ask = async (...what: Parameters<typeof say>) => {
+    say(...what);
+    await told();
+    return last(events).body.say;
+  };
+  return { tutor, texts, words, until, say, told, ask };
 }
 const last = (events: Event[]) => events.at(-1) as Event & { kind: "reply" };
 
@@ -334,7 +342,11 @@ test("a refused reply is corrected once; after a second refusal his answer waits
   const events = w.taught(dir);
   const wrong = { marks: [w.right("m5")], say: "Yes. It is one." };
   const r = await room(events, [
-    () => ({ reply: wrong }),
+    () => ({ reply: { ...wrong, marks: null } }),
+    (_, back) => {
+      assert.match(back!, /marks/); // the SDK's own check of what a reply holds
+      return { reply: wrong };
+    },
     (_, back) => {
       assert.match(back!, /m5 is not new.*Send the whole reply again/);
       return { reply: { ...wrong, marks: [w.right("m7")] } };
@@ -342,12 +354,11 @@ test("a refused reply is corrected once; after a second refusal his answer waits
     () => ({ reply: wrong }),
     () => ({ reply: wrong }),
   ]);
-  r.say("1");
-  await r.told();
+  await r.ask("1");
   assert.deepEqual([last(events).kind, last(events).body.to], ["reply", ["n1"]]);
   assert.equal(attempts(events).length, 2);
   assert(
-    r.words.every((x) => !Object.keys(x.marks).length),
+    r.words.every((x) => !x.marks.length),
     "a bad mark was never shown",
   );
   r.say("another");
@@ -365,7 +376,6 @@ test("a Claude that cannot even be started leaves one line, and his answer is sa
     record: { events: () => events, add: (e) => !!events.push(e) },
     day: () => "2027-01-05",
     changed() {},
-    words() {},
     home,
   });
   events.push(w.event("2027-01-05", "la/rank", "said", { text: "1", on: "r3/next" }, "a3"));
@@ -385,8 +395,7 @@ test("a message sent mid-reply gets the next turn, told only what is new; anothe
   r.say("what first?", "home");
   assert.deepEqual([...r.tutor.busy().keys()].sort(), ["home", "la/rank"]);
   await r.until(() => r.words.some((x) => x.page === "la/rank"));
-  r.say("and a pivot column?");
-  await r.told();
+  await r.ask("and a pivot column?");
   const to = events.flatMap((e) => (e.kind === "reply" ? [e.body.to] : [])).slice(3);
   assert.deepEqual(to.sort(), [["n1"], ["n2"], ["n3"]]);
   const third = r.texts.find((t) => t.includes("pivot column"))!;
@@ -406,8 +415,7 @@ test("Stop keeps what he read, and the next turn is told all of it in a new proc
   assert.equal(last(events).kind, "cut");
   await sleep(300);
   assert.equal(r.texts.length, 1, "it waits for him");
-  r.say("1 then");
-  await r.told();
+  await r.ask("1 then");
   assert.deepEqual(last(events).body.to, ["n1", "n2"]);
   assert.match(
     r.texts[1]!,
@@ -450,18 +458,13 @@ test("a typed change is saved once, and he is told what was saved, in the app's 
       return { reply: { change: false, say: "Yes." } };
     },
   ]);
-  r.say("exam is on the 12th", "home");
-  await r.told();
-  assert.equal(last(events).body.say, `${FACT} Which topics does it cover?`);
+  assert.equal(await r.ask("exam is on the 12th", "home"), `${FACT} Which topics does it cover?`);
   assert(r.words.every((x) => x.say.startsWith(FACT) && !x.say.includes("13")));
   const saved = events.filter((e) => e.kind === "course");
   assert.deepEqual([saved.length, saved[2]!.course, saved[2]!.page], [3, "la", ""]);
   assert.equal(saved[2]!.body.map.sittings.final!.confirmed, "2027-01-12");
-  r.say("what first?", "home");
-  await r.told();
-  assert.equal(last(events).body.say, "Rank of a matrix.");
-  r.say("sure?", "home");
-  await r.told();
+  assert.equal(await r.ask("what first?", "home"), "Rank of a matrix.");
+  await r.ask("sure?", "home");
   assert.equal(r.texts.length, 5, "a turn without a change is one model call");
 });
 
@@ -472,9 +475,10 @@ test("a change and new files asked for in one message: he is told both, whicheve
     const course = calls.map((course) => () => ({ course }));
     const end = () => ({ reply: { change: true, say: "" } });
     const r = await room(events, [...course, end], async () => "LA has 1 new file.");
-    r.say("the exam is on the 12th, and read the new slides", "home");
-    await r.told();
-    assert.equal(last(events).body.say, `${FACT} LA has 1 new file.`);
+    assert.equal(
+      await r.ask("the exam is on the 12th, and read the new slides", "home"),
+      `${FACT} LA has 1 new file.`,
+    );
   }
 });
 
@@ -502,26 +506,24 @@ test("when nothing was saved, no reply can say that something was", async () => 
     () => say("Moved to 12 January. The pivot is the first nonzero entry."),
     () => say("I have no Topology course here.", false), // true, and not about a change
   ]);
-  const told = async (text: string, page?: string) => {
-    r.say(text, page);
-    await r.told();
-    return last(events).body.say;
-  };
-  assert.equal(await told("exam moved to the 12th", "home"), "Nothing was changed. Anything else?");
   assert.equal(
-    await told("exam moved to the 12th of dec", "la"),
+    await r.ask("exam moved to the 12th", "home"),
+    "Nothing was changed. Anything else?",
+  );
+  assert.equal(
+    await r.ask("exam moved to the 12th of dec", "la"),
     "Nothing was changed. 12 December has passed. Which date is it?",
   );
   assert.equal(
-    await told("exam moved to the 12th", "home"),
+    await r.ask("exam moved to the 12th", "home"),
     "Nothing was changed. Which exam: Linear Algebra or Optics?",
   );
   assert.equal(
-    await told("what is a pivot? also the exam moved to the 12th"),
+    await r.ask("what is a pivot? also the exam moved to the 12th"),
     "Nothing was changed.\n\nThe pivot is the first nonzero entry.",
   );
   assert.equal(
-    await told("is there a topology course?", "home"),
+    await r.ask("is there a topology course?", "home"),
     "I have no Topology course here.",
   );
   assert(
@@ -536,8 +538,7 @@ test("a lesson that asks for no change is never edited", async () => {
     "I have swapped the rows, so the sign has changed. In the exam, a zero row has to be recorded as a missing pivot. This topic is done now.";
   const events = w.taught(dir);
   const r = await room(events, [() => ({ reply: { marks: [], say: taught } })]);
-  r.say("what do i write in the exam when i swap rows?");
-  await r.told();
+  await r.ask("what do i write in the exam when i swap rows?");
   assert.deepEqual([last(events).body.say, r.texts.length], [taught, 1]);
 });
 
@@ -613,17 +614,11 @@ test("a change typed in a lesson leaves its question open; one typed elsewhere r
       return { reply: { marks: [], say: "Go on." } };
     },
   ]);
-  r.say("drop the kernel, not on the exam");
-  await r.told();
-  assert.equal(last(events).body.say, "Kernel of \\(A\\) is left out.");
+  assert.equal(await r.ask("drop the kernel, not on the exam"), "Kernel of \\(A\\) is left out.");
   assert.equal(page(events.filter((e) => e.page === "rank")).open!.id, "r3/next");
   assert.equal(attempts(events).length, 1);
-  r.say("undo that", "home");
-  await r.told();
-  assert.equal(last(events).body.say, "Kernel of \\(A\\) is back in.");
-  r.say("ok");
-  await r.told();
-  assert.equal(last(events).body.say, "Go on.");
+  assert.equal(await r.ask("undo that", "home"), "Kernel of \\(A\\) is back in.");
+  assert.equal(await r.ask("ok"), "Go on.");
 });
 
 test("the page he is on is never merged away under him", async () => {
@@ -639,9 +634,10 @@ test("the page he is on is never merged away under him", async () => {
     },
     () => ({ reply: { marks: [], say: "" } }),
   ]);
-  r.say("rank and kernel are one topic");
-  await r.told();
-  assert.equal(last(events).body.say, "Kernel of \\(A\\) is now part of Rank of a matrix.");
+  assert.equal(
+    await r.ask("rank and kernel are one topic"),
+    "Kernel of \\(A\\) is now part of Rank of a matrix.",
+  );
 });
 
 test("nor by a change he typed on Home while a reply is on its way there", async () => {
@@ -661,8 +657,7 @@ test("nor by a change he typed on Home while a reply is on its way there", async
   ]);
   r.tutor.start("la/kernel");
   await r.until(() => r.texts.length);
-  r.say("kernel and rank are one topic", "home");
-  await r.told();
+  await r.ask("kernel and rank are one topic", "home");
   await r.until(() => !r.tutor.busy().size);
   assert.equal(events.filter((e) => e.kind === "reply" && e.page === "kernel").length, 1);
 });
@@ -690,10 +685,8 @@ test("after a merge his messages keep their names: the answer he takes back is t
       return { reply: { marks: [], say: "It no longer counts.", forget: [name] } };
     },
   ]);
-  r.say("the kernel is part of this");
-  await r.told();
-  r.say("don't count my last answer, the 1");
-  await r.told();
+  await r.ask("the kernel is part of this");
+  await r.ask("don't count my last answer, the 1");
   assert.deepEqual(last(events).body.forget, ["a2"]);
   assert.deepEqual(
     attempts(events).map((a) => a.text),
@@ -712,8 +705,7 @@ test("what waited overnight is told with its day, so tomorrow is counted from th
         return { reply: { change: false, marks: [], say: "Which exam?" } };
       },
     ]);
-    r.say("it is tomorrow", page, { day: "2027-01-04" });
-    await r.told();
+    await r.ask("it is tomorrow", page, { day: "2027-01-04" });
   }
 });
 
@@ -743,8 +735,7 @@ test("a change that comes after its reply is saved is refused", async () => {
   const r = await room(events, [
     () => ({ reply: { change: false, say: "Rank first." }, also: { course: JAN12 } }),
   ]);
-  r.say("what first?", "home");
-  await r.told();
+  await r.ask("what first?", "home");
   await sleep(300);
   assert.equal(events.filter((e) => e.kind === "course").length, 1);
 });
@@ -764,8 +755,7 @@ test("the line he wrote on, a possible date and a lost photo are told as they ar
       return { reply: { marks: [], say: "Send it again." } };
     },
   ]);
-  r.say("on the 25th", "la", { about: "Oral: no date" });
-  await r.told();
+  await r.ask("on the 25th", "la", { about: "Oral: no date" });
   events.push(w.event("2027-01-05", "la/rank", "said", { text: "", photos: ["gone"] }, "p1"));
   assert.deepEqual(
     photos(dir, events, ["p1"], false).map((x) => x.type === "text" && x.text),

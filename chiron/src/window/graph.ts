@@ -7,21 +7,12 @@ interface Point {
 }
 type Places = Map<PageId, Point>;
 const clamp = (low: number, n: number, high: number) => Math.max(low, Math.min(high, n));
-const index = (ts: Topic[]) => new Map(ts.map((t) => [t.page, t]));
 
-/** How many steps each topic rests on, counting only links inside the set. */
-function depths(ts: Topic[]): Map<PageId, number> {
-  const by = index(ts);
+/** How many steps each topic rests on, counting only links inside the set. What it needs is before it in the list. */
+function depths(ts: Topic[]) {
   const out = new Map<PageId, number>();
-  const depth = (t: Topic): number => {
-    if (!out.has(t.page)) {
-      out.set(t.page, 0); // a loop in the map ends here
-      const under = t.needs.flatMap((n) => by.get(n) ?? []);
-      out.set(t.page, Math.max(0, ...under.map((n) => depth(n) + 1)));
-    }
-    return out.get(t.page)!;
-  };
-  ts.forEach(depth);
+  for (const { page, needs } of ts)
+    out.set(page, Math.max(0, ...needs.map((n) => (out.get(n) ?? -1) + 1)));
   return out;
 }
 
@@ -102,7 +93,7 @@ export function drop(a: Point, b: Point): string {
 
 /** Pointing at a topic lights everything it rests on, in every arc, and what it opens next. */
 export function lights(ts: Topic[], page: PageId) {
-  const by = index(ts);
+  const by = new Map(ts.map((t) => [t.page, t]));
   const under = new Set([page]);
   for (const n of under) for (const m of by.get(n)?.needs ?? []) under.add(m);
   const lit = new Set([...under, ...ts.filter((t) => t.needs.includes(page)).map((t) => t.page)]);

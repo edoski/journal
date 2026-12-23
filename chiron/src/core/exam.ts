@@ -11,24 +11,25 @@ const WEEK = 7;
 /** Sorts after every day. */
 export const NEVER = "9999";
 
-/** The days it may still be on: the confirmed one, or every possible one. */
-export const ahead = (s: Sitting, day: Day) =>
-  (s.confirmed ? [s.confirmed] : s.options.toSorted()).filter((d) => d >= day);
+/** The confirmed day, or every possible one. */
+const possible = (s: Sitting) => (s.confirmed ? [s.confirmed] : s.options.toSorted());
+/** The days it may still be on. */
+export const ahead = (s: Sitting, day: Day) => possible(s).filter((d) => d >= day);
 /** The day he studies for. Unless it is confirmed it may only ever be worded as possible. */
 export const dateOf = (s: Sitting, day: Day): Day | undefined =>
   s.passed ? undefined : ahead(s, day)[0];
-
 /** The last day it may have been on. */
-export const lastDay = (s: Sitting, day: Day) =>
-  (s.confirmed ? [s.confirmed] : s.options)
-    .filter((d) => d < day)
-    .sort()
-    .at(-1);
+export const lastDay = (s: Sitting, day: Day) => possible(s).findLast((d) => d < day);
+/** Its exams, each with that day or NEVER, the nearest first. */
+export const nearest = (c: Course, day: Day) =>
+  Object.values(c.sittings)
+    .map((s) => ({ ...s, date: dateOf(s, day) ?? NEVER }))
+    .sort((a, b) => a.date.localeCompare(b.date));
 
 export const studied = (c: Course) => Object.keys(c.topics).filter((t) => !c.topics[t]!.out);
 /** Its arcs, without those that hold nothing to study. */
 export const arcs = (c: Course) =>
-  c.chapters.filter((x) => studied(c).some((t) => x.topics.includes(t)));
+  c.chapters.filter((x) => x.topics.some((t) => !c.topics[t]!.out));
 /** Every exam that asks for it is passed, so it rests for good. */
 export function over(c: Course, topic: string) {
   const asking = Object.values(c.sittings).filter((s) => s.topics.includes(topic));
@@ -44,8 +45,8 @@ export interface Exams {
   rest: Set<string>; // their exam is today
   slots: Set<string>; // today's new topics
   looks: Set<string>; // seen a last time before the exam
-  short: { course: string; date: Day; topics: string[] }[]; // at his pace, not met before that date
-  asks: { course: string; sitting: string; date: Day }[]; // a date has passed and he has not said how it went
+  short: { course: string; date: Day; topics: string[] }[]; // titles: at his pace, not met before that date
+  asks: { course: string; sitting: Sitting; date: Day }[]; // a date has passed and he has not said how it went
 }
 
 /** Without a date every part of this is empty. `all` has the deleted courses too: his pace counts them. */
@@ -59,11 +60,11 @@ export function exams(
   const rest = new Set<string>();
   const asks: Exams["asks"] = [];
   for (const [course, c] of maps)
-    for (const [sitting, s] of Object.entries(c.sittings)) {
+    for (const s of Object.values(c.sittings)) {
       if (c.archived || s.passed) continue;
       const date = dateOf(s, day);
       const past = lastDay(s, day);
-      if (past && !s.sat) asks.push({ course, sitting, date: past });
+      if (past && !s.sat) asks.push({ course, sitting: s, date: past });
       for (const key of s.topics.map((t) => `${course}/${t}`))
         if (date === day && s.confirmed) rest.add(key);
         else if (date && !(by.get(key)! <= date)) by.set(key, date);
@@ -110,7 +111,7 @@ export function exams(
       const room = Math.max(0, Math.floor(pace * days(day, date)) - met);
       met += Math.min(room, own.length);
       for (const [course, xs] of Map.groupBy(own.slice(room), (x) => x.course))
-        short.push({ course, date, topics: xs.map((x) => x.topic) });
+        short.push({ course, date, topics: xs.map((x) => x.title) });
     }
   }
   return {

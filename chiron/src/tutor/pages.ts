@@ -2,18 +2,13 @@
 // with them in hand instead of opening files.
 import { execFile } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { extname, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { Course } from "../core/log.ts";
 
 const MOST = 6; // passages in one brief
 const LONG = 3000; // characters of one passage: a dense book page
 const run = promisify(execFile);
-
-interface Cited {
-  passages: { source: string; page: number; pdf: boolean; text: string }[]; // only a PDF's pages are its own
-  files: { source: string; path: string; at?: string }[]; // every file cited, for a closer look
-}
 
 export const isPdf = (path: string) => /\.pdf$/i.test(path);
 export const readable = (path: string) => /\.(pdf|md|txt|tex|html?|ipynb)$/i.test(path);
@@ -72,16 +67,20 @@ export const picture = (path: string, page: number) =>
 
 const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu));
 
+/** "4, 11-12": from which page to which. */
+export const spans = (s = "") =>
+  [...s.matchAll(/(\d+)(?:\s*[-–]\s*(\d+))?/g)].map(
+    ([, a, b = a]) => [Number(a), Number(b)] as const,
+  );
 /** "p. 14", "pages 14-16", "slide 3, 7" or a bare "14": page numbers, first to last. */
 export function numbers(at: string): number[] {
   const list = "\\d+(?:\\s*[-–]\\s*\\d+)?(?:\\s*(?:,|and|&)\\s*\\d+(?:\\s*[-–]\\s*\\d+)?)*";
   const found =
     at.match(new RegExp(`^\\s*(${list})\\s*$`)) ??
     at.match(new RegExp(`\\b(?:pp?|pages?|slides?|pag)\\b\\.?\\s*(${list})`, "i"));
-  return (found?.[1]?.match(/\d+(?:\s*[-–]\s*\d+)?/g) ?? []).flatMap((part) => {
-    const [from, to = from] = part.split(/\s*[-–]\s*/).map(Number) as [number, number?];
-    return Array.from({ length: Math.min(MOST, Math.max(1, to - from + 1)) }, (_, i) => from + i);
-  });
+  return spans(found?.[1]).flatMap(([from, to]) =>
+    Array.from({ length: Math.min(MOST, Math.max(1, to - from + 1)) }, (_, i) => from + i),
+  );
 }
 
 /** The page with that heading, else the earliest that holds most of the reference's own words, if at least half. */
@@ -102,18 +101,17 @@ export function holding(pages: readonly string[], at: string): number | undefine
   return best.share >= 0.5 ? best.page : undefined;
 }
 
-export async function cited(course: Course, topic: string): Promise<Cited> {
+/** The passages a topic cites, and every file it does, for a closer look. */
+export async function cited(course: Course, topic: string) {
   const t = course.topics[topic]!;
-  const files: Cited["files"] = [];
+  const files = t.refs.flatMap(({ source, at }) => {
+    const s = course.sources[source];
+    return s ? [{ source: s.title ?? source, path: resolve(course.folder ?? "", s.path), at }] : [];
+  });
   const found = await Promise.all(
-    t.refs.map(async ({ source, at }) => {
-      const s = course.sources[source];
-      if (!s) return [];
-      const path = join(s.path.startsWith("/") ? "" : (course.folder ?? ""), s.path);
-      const name = s.title ?? source;
-      files.push({ source: name, path, at });
+    files.map(async ({ source, path, at }) => {
       const pages = await pagesOf(path).catch(() => []); // gone, or poppler is: he can still be taught
-      const pdf = isPdf(path);
+      const pdf = isPdf(path); // only its pages are its own
       const listed = pdf ? numbers(at ?? "") : [];
       const near = listed.length ? listed : [holding(pages, at || t.title) ?? 0];
       return near.flatMap((page) => {
@@ -122,12 +120,12 @@ export async function cited(course: Course, topic: string): Promise<Cited> {
           .replace(/\n{3,}/g, "\n\n")
           .trim();
         if (text === undefined || !(text || pdf)) return [];
-        return [{ source: name, page, pdf, text: text.slice(0, LONG) || "(a picture: Read it)" }];
+        return [{ source, page, pdf, text: text.slice(0, LONG) || "(a picture: Read it)" }];
       });
     }),
   );
   // Every reference's first page before any reference's second.
-  const passages: Cited["passages"] = [];
+  const passages: (typeof found)[number] = [];
   for (let i = 0; i < MOST; i++)
     for (const own of found) {
       const p = own[i];

@@ -106,10 +106,9 @@ export type Event = {
 export const today = (d = new Date()): Day =>
   [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
 
-/** Where `kept` holds what he is typing on a page, and the photos with it. */
+/** Where `draft` keeps its three parts. */
 export const draftOf = (page: string) => `draft/${page}`;
 export const photosOf = (page: string) => `photos/${page}`;
-/** Words he had not sent on a topic merged into this one, until the box has them. */
 export const movedOf = (page: string) => `moved/${page}`;
 
 const VERSION = 1;
@@ -124,31 +123,16 @@ const MUST: Record<Kind, string[]> = {
   answer: ["topics", "asked", "text", "result"],
 };
 
-export interface Record_ {
-  events(): readonly Event[];
-  /** The same id again is a retry: nothing is added. What he was writing goes with it, or none of it is done. */
-  add(e: Event): boolean;
-  kept(key: string): string | undefined;
-  keep(key: string, body: string | null): void;
-  copy(): void;
-  restore(): void;
-  close(): void;
-  /** Nothing is written while this is set. `day` is the newest good copy's, if there is one. */
-  readonly damaged?: { day?: Day };
-  readonly unread: readonly string[]; // ids of rows that cannot be read
-  readonly uncopied?: string; // why the last copy failed
-}
-
-/** Opened for reading only, so a damaged file stays exactly as it was found. */
-function inspect(path: string): { version: number; rows: number } | undefined {
+/** How many events it holds, and nothing when it is damaged. Opened for reading only, so that it stays as it was found. */
+function inspect(path: string): number | undefined {
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(path, { readOnly: true });
     const one = (sql: string) => Object.values(db!.prepare(sql).get()!)[0];
-    const version = one("PRAGMA user_version") as number;
-    if (version > VERSION) return { version, rows: 0 };
+    if ((one("PRAGMA user_version") as number) > VERSION)
+      throw new Error("This record was written by a newer Chiron. Open it with that one.");
     if (one("PRAGMA integrity_check") !== "ok") return;
-    return { version, rows: one("SELECT count(*) FROM event") as number };
+    return one("SELECT count(*) FROM event") as number;
   } catch (e) {
     const code = ((e as { errcode?: number }).errcode ?? 0) & 255;
     if ([1, 11, 26].includes(code)) return; // no event table, corrupt, not a database
@@ -158,14 +142,16 @@ function inspect(path: string): { version: number; rows: number } | undefined {
   }
 }
 
-export function openRecord(dir: string): Record_ {
+export type Record_ = ReturnType<typeof openRecord>;
+export function openRecord(dir: string) {
   const file = join(dir, "record.sqlite3");
   const backups = join(dir, "backups");
   const events: Event[] = [];
-  const unread: string[] = [];
+  const unread: string[] = []; // ids of rows that cannot be read
   let db: DatabaseSync | undefined;
+  /** Nothing is written while this is set. `day` is the newest good copy's, if there is one. */
   let damaged: { day?: Day } | undefined;
-  let uncopied: string | undefined;
+  let uncopied: string | undefined; // why the last copy failed
 
   const copies = () =>
     readdirSync(backups)
@@ -174,21 +160,14 @@ export function openRecord(dir: string): Record_ {
       .reverse();
   const newest = () => {
     for (const name of copies()) {
-      const found = inspect(join(backups, name));
-      if (found && found.version <= VERSION) return { name, day: name.slice(0, 10), ...found };
+      const rows = inspect(join(backups, name));
+      if (rows !== undefined) return { name, day: name.slice(0, 10), rows };
     }
-  };
-  const live = () => {
-    if (!db) throw new Error("The record is damaged. Nothing is written to it.");
-    return db;
   };
 
   function load() {
     const empty = !existsSync(file) || statSync(file).size === 0;
-    const found = empty ? undefined : inspect(file);
-    if (found && found.version > VERSION)
-      throw new Error("This record was written by a newer Chiron. Open it with that one.");
-    if (!found && (!empty || copies().length)) {
+    if (empty ? copies().length : inspect(file) === undefined) {
       damaged = { day: newest()?.day };
       return;
     }
@@ -221,8 +200,8 @@ export function openRecord(dir: string): Record_ {
       rmSync(part, { force: true });
       db.prepare("VACUUM INTO ?").run(part);
       const [made, last] = [inspect(part), newest()];
-      if (!made) throw new Error("the copy did not pass its check");
-      if (last && made.rows < last.rows)
+      if (made === undefined) throw new Error("the copy did not pass its check");
+      if (last && made < last.rows)
         throw new Error(`the copy from ${last.day} holds more than your record does`);
       renameSync(part, join(backups, `${day}.sqlite3`));
       for (const old of copies().slice(KEPT_COPIES)) rmSync(join(backups, old));
@@ -240,6 +219,13 @@ export function openRecord(dir: string): Record_ {
     else db?.prepare("INSERT OR REPLACE INTO kept VALUES(?,?)").run(key, body);
   }
 
+  /** What he is writing on a page. `moved`: on a topic merged into this one, until the box has it. */
+  const draft = (page: string) => ({
+    draft: kept(draftOf(page)) ?? "",
+    photos: JSON.parse(kept(photosOf(page)) ?? "[]") as string[],
+    moved: kept(movedOf(page)),
+  });
+
   /** What he sent leaves the box. What he has not sent on a topic merged into another goes on there. */
   function clear(e: Event) {
     if (e.kind === "said") for (const at of [draftOf, photosOf]) keep(at(pageOf(e)), null);
@@ -247,20 +233,18 @@ export function openRecord(dir: string): Record_ {
     for (const [id, { was = [] }] of Object.entries(e.body.map.topics))
       for (const old of was) {
         const [from, to] = [`${e.course}/${old}`, `${e.course}/${id}`];
-        const move = (a: string, b: string, join: (own: string, more: string) => string) => {
-          const [own, more] = [kept(b), kept(a)];
-          if (more) keep(b, own ? join(own, more) : more);
-          keep(a, null);
-        };
-        for (const at of [draftOf, movedOf]) move(at(from), movedOf(to), (a, b) => `${a}\n${b}`);
-        move(photosOf(from), photosOf(to), (a, b) =>
-          JSON.stringify([...JSON.parse(a), ...JSON.parse(b)]),
-        );
+        const [there, here] = [draft(from), draft(to)];
+        const words = [here.moved, there.draft, there.moved].filter(Boolean).join("\n");
+        const photos = [...here.photos, ...there.photos];
+        if (words) keep(movedOf(to), words);
+        if (photos.length) keep(photosOf(to), JSON.stringify(photos));
+        for (const at of [draftOf, photosOf, movedOf]) keep(at(from), null);
       }
   }
 
+  /** The same id again is a retry: nothing is added. What he was writing goes with it, or none of it is done. */
   function add(e: Event): boolean {
-    const db = live();
+    if (!db) throw new Error("The record is damaged. Nothing is written to it.");
     if (events.length && events.at(-1)!.day < e.day) copy();
     while (unread.includes(e.id)) e = { ...e, id: `${e.id}~` }; // an unreadable row still holds its id
     db.exec("BEGIN IMMEDIATE");
@@ -283,10 +267,11 @@ export function openRecord(dir: string): Record_ {
   mkdirSync(backups, { recursive: true, mode: 0o700 });
   load();
   return {
-    events: () => events,
+    events: (): readonly Event[] => events,
     add,
     kept,
     keep,
+    draft,
     copy,
     /** The newest good copy takes the record's place. The damaged file is set aside, never deleted. */
     restore() {

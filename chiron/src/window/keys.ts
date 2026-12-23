@@ -34,17 +34,19 @@ export function useKey(act: Act, answer: Answer) {
 
 /** The box, wherever it is drawn. */
 export const ink = () => document.getElementById("ink") as HTMLTextAreaElement | null;
+export const caret = () => ink()?.focus({ preventScroll: true });
 const NAMES: Record<string, string> = { Enter: "↩", Escape: "⎋", ArrowUp: "↑", ArrowDown: "↓" };
 const field = () => document.activeElement?.matches("input, textarea");
 
 function press(e: KeyboardEvent) {
   if (e.isComposing) return;
-  const photo = document.querySelector<HTMLElement>(":popover-open"); // shown large: the key puts it away
-  if (photo) {
-    photo.hidePopover();
+  const key = NAMES[e.key] ?? e.key.toLowerCase();
+  // The menu, or a photo shown large.
+  const over = document.querySelector<HTMLElement>(":popover-open:not([hidden])");
+  if (over && (key === "⎋" || over.id !== "menu")) {
+    over.hidePopover(); // any key puts the photo away
     return e.preventDefault();
   }
-  const key = NAMES[e.key] ?? e.key.toLowerCase();
   // A button reached with Tab keeps its own Return and Space.
   if (document.activeElement?.matches("button") ? /[↩ ]/.test(key) : key === "↩" && e.repeat)
     return;
@@ -59,23 +61,23 @@ function press(e: KeyboardEvent) {
   const types = e.key.length === 1 && !e.ctrlKey && (!e.metaKey || key === "v");
   if (!types || field()) return;
   if (!ink()) flushSync(() => answers.find(([a]) => a === "find")?.[1](0));
-  else ink()?.focus({ preventScroll: true });
+  else caret();
 }
 
 export function listen(base: Partial<Record<Act, Answer>>) {
   for (const [act, answer] of Object.entries(base)) bind(act as Act, answer);
-  const holding = (on: boolean) => document.body.classList.toggle("cmd", on);
   addEventListener("keydown", press);
-  addEventListener("keydown", (e) => holding(e.metaKey), true);
-  addEventListener("keyup", (e) => holding(e.metaKey), true);
-  addEventListener("blur", () => holding(false));
+  const holding = (e: Event) =>
+    document.body.classList.toggle("cmd", !!(e as KeyboardEvent).metaKey);
+  for (const type of ["keydown", "keyup", "blur"]) addEventListener(type, holding);
   // A button never takes the caret away, and a click on nothing gives it back.
   addEventListener("mousedown", (e) => {
     if ((e.target as Element).closest("button")) e.preventDefault();
   });
   addEventListener("mouseup", () =>
     setTimeout(() => {
-      if (!field() && getSelection()?.isCollapsed) ink()?.focus({ preventScroll: true });
+      if (!field() && getSelection()?.isCollapsed) caret();
     }),
   );
+  addEventListener("focus", () => document.activeElement === document.body && caret());
 }

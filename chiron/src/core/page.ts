@@ -34,22 +34,29 @@ export interface Attempt {
   where?: string; // his characters to underline
   predict: boolean; // a guess before teaching: shown, never counted
 }
+/** A reply, or what he read of one he stopped. */
+export interface Replied {
+  id: string;
+  day: Day;
+  to: readonly string[];
+  say: string;
+  was?: Open; // the question it put behind him
+}
 export interface Page {
+  rows: readonly Event[];
+  replies: Replied[]; // without those that only gave the open question its hint
   open?: Open;
   next?: Open; // written when the topic closed, shown when it is due
   owed: string[];
   closed?: Day; // the day the tutor closed it, until a new question is asked
   begun: boolean; // he has written or asked for a hint, and it is not closed
-  ended: Map<string, Open>; // by reply: the question that reply put behind him
-  hints: Set<string>; // replies that only gave the open question its hint
 }
-export const blank = (): Page => ({ owed: [], begun: false, ended: new Map(), hints: new Set() });
 
 const plain = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 const right = (m: Mark) => m.results.every((r) => r.result === "right");
 
 export function page(rows: readonly Event[]): Page {
-  const { ended, hints } = blank();
+  const replies: Replied[] = [];
   const owed = new Set<string>();
   const presses = new Set<string>();
   const on = new Map<string, string | undefined>();
@@ -58,10 +65,10 @@ export function page(rows: readonly Event[]): Page {
   let next: Open | undefined;
   let closed: Day | undefined;
   let begun = false;
-  const hinted = (id: string, to: string[], say: string) => {
-    if (!open || !say || !to.length || !to.every((x) => presses.has(x))) return;
-    open.hint = say;
-    hints.add(id);
+  /** What he read: the answer to nothing but presses of Hint is the open question's hint. */
+  const told = (r: Replied) => {
+    if (open && r.say && r.to.length && r.to.every((x) => presses.has(x))) open.hint = r.say;
+    else replies.push(r);
   };
   const unfold = (id?: string) => {
     if (next && id === next.id) [open, next, closed] = [next, undefined, undefined];
@@ -88,7 +95,7 @@ export function page(rows: readonly Event[]): Page {
       help();
     } else if (e.kind === "cut") {
       if (e.body.say) help();
-      hinted(e.id, e.body.to, e.body.say);
+      told({ id: e.id, day: e.day, ...e.body });
     } else if (e.kind === "reply") {
       const r = e.body;
       const was = open;
@@ -108,11 +115,10 @@ export function page(rows: readonly Event[]): Page {
       if (r.ask) [open, closed] = [asked(e.id, r.ask), undefined];
       else if (open?.right) open = undefined;
       if (closed) begun = [...owed].some((id) => on.has(id));
-      hinted(e.id, r.to, r.say);
-      if (was && open !== was) ended.set(e.id, was);
+      told({ id: e.id, day: e.day, to: r.to, say: r.say, was: open === was ? undefined : was });
     }
   }
-  return { open, next, owed: [...owed], closed, begun, ended, hints };
+  return { rows, replies, open, next, owed: [...owed], closed, begun };
 }
 
 /** Every marked answer that counts, in the order he gave them. */
@@ -149,10 +155,11 @@ export function marked(events: readonly Event[]): Attempt[] {
           continue;
         }
         if (!s || !ask) continue;
-        const marked = new Set(e.body.marks!.map((x) => x.of));
+        // What he sent beside it on the same question, without a mark of its own, is part of this answer.
+        const own = new Set(e.body.marks!.map((x) => x.of));
         const parts = e.body.to
           .map((id) => said.get(id))
-          .filter((x) => x && x.body.on === s.body.on && (x === s || !marked.has(x.id)));
+          .filter((x) => x && x.body.on === s.body.on && (x === s || !own.has(x.id)));
         out.set(m.of, {
           id: m.of,
           course: e.course,
@@ -200,10 +207,7 @@ export function current(events: readonly Event[], maps: Map<string, Course>): Ev
       ...m,
       results: m.results.map((r) => ({ ...r, topic: to(r.topic) })),
     }));
-    return {
-      ...e,
-      page,
-      body: { ...b, marks, ask: ask(b.ask), next: ask(b.next), taught: b.taught && to(b.taught) },
-    };
+    // `taught` stays as it was saved: read() places it, by the course as it was that day.
+    return { ...e, page, body: { ...b, marks, ask: ask(b.ask), next: ask(b.next) } };
   });
 }
