@@ -5,16 +5,15 @@
 //   node scripts/demo-world.mjs <world folder>
 //
 // 1. The world: the seed's own `seed.sh` plays a student's twelve weeks into
-//    the folder, with the courses' calibrated arcs (SEED_ARCS=1), as every
-//    Logbook environment does. The seed is the Logbook's
-//    (~/.config/logbook/adapters/journal/seed) unless LH_DEMO_SEED names
-//    another, as the app's tests read it. A world seeded from this very seed
+//    the folder, with the courses' calibrated arcs (SEED_ARCS=1). The seed is
+//    in ~/.local/share/chiron/demo-seed unless LH_DEMO_SEED names another
+//    (demo-seed.mjs, as the app's tests read it). A world seeded from this very seed
 //    is kept; one seeded from another, or left half done, is seeded again;
 //    a folder that holds anything else is refused.
 // 2. The accounts: the world's HOME is its own, so the app sees no Claude
 //    account there. T3 Code's setup-token accounts are shared into it, each
 //    token file a link to T3's own so a renewed token is seen, and the seed's
-//    keyless models move to the account claude-limits uses first. A choice
+//    keyless models move to the account `limits` uses first. A choice
 //    made in the app's settings is kept.
 // Run with the caller's own HOME: it reads the seed and T3's settings there.
 import { execFileSync } from "node:child_process";
@@ -24,9 +23,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadClaudeAccounts } from "../src/agent/claude-accounts.ts";
+import { SEED } from "./demo-seed.mjs";
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const SEED = process.env.LH_DEMO_SEED ?? path.join(os.homedir(), ".config", "logbook", "adapters", "journal", "seed");
 const T3 = path.join(os.homedir(), ".t3", "userdata");
 const TOKEN_VAR = "CLAUDE_CODE_OAUTH_TOKEN";
 
@@ -78,7 +77,7 @@ function shareEmail(homePath, into) {
 /** The account to put the seed's keyless models on: the soonest weekly reset with quota left, else the first. */
 function firstAccount(ids) {
 	try {
-		const limits = path.join(os.homedir(), ".local", "bin", "claude-limits");
+		const limits = path.join(os.homedir(), ".local", "bin", "limits");
 		const readings = JSON.parse(execFileSync(limits, ["--json", "--cached"], { encoding: "utf8", timeout: 5000 }));
 		const now = Date.now() / 1000;
 		const usable = readings.filter((r) => ids.includes(r.id) && !r.error && r.pct_left > 0 && r.status !== "rejected");
@@ -140,7 +139,7 @@ if (!fs.existsSync(path.join(world, ".seeded")) && fs.readdirSync(world).length 
 	process.exit(1);
 }
 if (!fs.existsSync(path.join(SEED, "seed.sh"))) {
-	console.error(`no demo world seed at ${SEED}: it lives in the Logbook's journal adapter, or set LH_DEMO_SEED`);
+	console.error(`no demo world seed at ${SEED} (LH_DEMO_SEED names another)`);
 	process.exit(1);
 }
 // The checkout's own .venv, the interpreter the app runs the engine with (config.ts), so the world is seeded by the

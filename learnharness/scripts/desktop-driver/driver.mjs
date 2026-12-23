@@ -4,9 +4,9 @@
 //
 //   node scripts/desktop-driver/driver.mjs --world <folder> [--cdp 9333] [--port N] [--size 1512x949] [--lights] [--build] [--show]
 //
-// --world   a scratch folder for the demo world; seeded on first use with the
-//           Logbook adapter (serve.mjs --prepare), whose environment the server
-//           then runs in, so nothing reads or writes his data, vault or keys.
+// --world   a scratch folder for the demo world, which scripts/demo-world.mjs
+//           seeds and shares T3's Claude accounts into. The server runs with
+//           every path inside it, so nothing reads or writes his data or vault.
 // --cdp     the DevTools port to drive the window on (puppeteer.connect, or client.mjs).
 // --port    the app server's port (one the system picks by default).
 // --size    the window's content size in points; Edo's is 1512x949 (a 1512x982 screen less the menu bar).
@@ -21,19 +21,19 @@
 // then runs until SIGINT or SIGTERM and stops everything it started.
 // On Linux it runs under xvfb-run (install the xvfb package), unless --show.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createHash, randomBytes } from "node:crypto";
 import { launchShell } from "./client.mjs";
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const engine = path.resolve(appDir, "..");
 const { waitForServer } = createRequire(import.meta.url)("../../electron/server-ready.cjs");
-const ADAPTER = process.env.LH_WORLD_ADAPTER || path.join(os.homedir(), ".config", "logbook", "adapters", "journal", "serve.mjs");
 
 const { values } = parseArgs({
 	options: {
@@ -84,13 +84,39 @@ const freePort = () =>
 		srv.on("error", reject);
 	});
 
-const adapter = await import(pathToFileURL(ADAPTER).href).catch(() => {
-	console.error(`no Logbook adapter at ${ADAPTER}: it seeds the demo world and names its environment (set LH_WORLD_ADAPTER)`);
-	process.exit(2);
-});
-const where = adapter.layout(world);
-if (!existsSync(where.engine)) execFileSync(process.execPath, [ADAPTER, "--data", world, "--prepare"], { cwd: appDir, stdio: "inherit" });
-const { python } = JSON.parse(readFileSync(where.engine, "utf8"));
+/** The server's whole environment: only what it needs, and every path in the world. */
+function worldEnv(port) {
+	// On Linux the official installer puts `claude` only in the real ~/.local/bin, which the world's HOME hides.
+	const bin = path.join(os.homedir(), ".local", "bin");
+	const claude = process.platform !== "darwin" && existsSync(path.join(bin, "claude")) ? [bin] : [];
+	const data = path.join(world, "data");
+	return {
+		PATH: [path.dirname(process.execPath), ...claude, "/usr/bin", "/bin"].join(":"),
+		HOME: path.join(world, "home"),
+		TMPDIR: path.join(world, "tmp"),
+		LANG: "en_US.UTF-8",
+		VAULT_DIR: path.join(world, "vault"),
+		LH_DATA_DIR: data,
+		LH_AUTH_FILE: path.join(data, "auth.json"),
+		LH_IGNORE_ENV_KEYS: "1",
+		LH_LEARNING_ENGINE: engine,
+		LH_LEARNING_PYTHON: path.join(engine, ".venv", "bin", "python"),
+		LEARNING_TODAY: "2026-11-08", // the day the seed ends
+		NEXT_TELEMETRY_DISABLED: "1",
+		PYTHONDONTWRITEBYTECODE: "1",
+		PORT: String(port),
+		NODE_ENV: "production",
+		HOSTNAME: "127.0.0.1",
+	};
+}
+
+mkdirSync(world, { recursive: true });
+try {
+	execFileSync(process.execPath, [path.join(appDir, "scripts", "demo-world.mjs"), world], { stdio: "inherit" });
+} catch {
+	process.exit(1); // it said why
+}
+mkdirSync(path.join(world, "tmp"), { recursive: true });
 
 const standalone = path.join(appDir, ".next", "standalone");
 const stamp = path.join(appDir, ".next", "lh-driver-build");
@@ -103,10 +129,9 @@ if (values.build || !existsSync(path.join(standalone, "server.js")) || !existsSy
 const port = values.port ? Number(values.port) : await freePort();
 const url = `http://127.0.0.1:${port}`;
 const secret = randomBytes(32).toString("hex");
-const engine = path.resolve(appDir, "..");
 const server = spawn(process.execPath, [path.join(standalone, "server.js")], {
 	cwd: standalone,
-	env: { ...adapter.appEnv({ sandbox: where.sandbox, engine, python, port }), NODE_ENV: "production", HOSTNAME: "127.0.0.1", LH_DESKTOP_API_SECRET: secret },
+	env: { ...worldEnv(port), LH_DESKTOP_API_SECRET: secret },
 	stdio: ["ignore", "pipe", "inherit"],
 	detached: true,
 });

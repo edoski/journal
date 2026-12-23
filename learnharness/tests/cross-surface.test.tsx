@@ -1,5 +1,5 @@
 /**
- * One check across every surface, on the Logbook's demo world (round 13,
+ * One check across every surface, on the demo world (round 13,
  * N6). Each round brought back an earlier fix because the suite checked
  * each surface alone, so this one plays ../scenarios.md's days on the
  * seeded world, in the whole app in one process (helpers/demo-app.tsx),
@@ -50,8 +50,8 @@ import type { HomeLine, SidebarCard } from "./helpers/demo-app.tsx";
 import { addDays, briefDays, daysIn, names, scheduledDay, short } from "./helpers/day-claims.ts";
 
 const missing = demoWorldMissing();
-// CI sets LH_REQUIRE_REAL_ENGINE, so a missing engine fails the gate instead of skipping this. The seed is the
-// Logbook's, outside this repository, so CI never has it and skips.
+// CI sets LH_REQUIRE_REAL_ENGINE, so a missing engine fails the gate instead of skipping this. The seed is
+// outside this repository, so CI never has it and skips.
 const skip = missing && (!process.env.LH_REQUIRE_REAL_ENGINE || !hasDemoSeed()) ? missing : false;
 
 // ─── the survey: what each surface draws ───────────────────────────────────

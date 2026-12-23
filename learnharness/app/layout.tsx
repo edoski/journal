@@ -8,7 +8,6 @@ import { SIDEBAR_OPEN_COOKIE, SIDEBAR_WIDTH_COOKIE, sidebarFirstFrame } from "@/
 import { ActivityProvider } from "@/components/activity-dock";
 import { ServerEventsProvider } from "@/components/server-events";
 import { AppearanceProvider } from "@/components/settings/appearance";
-import { PolishHost } from "@/components/dev/polish-host";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { eventsCursor } from "@/src/core";
 
@@ -42,7 +41,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 				</AppearanceProvider>
 				</TooltipProvider>
 			</ServerEventsProvider>
-			{process.env.NODE_ENV === "development" && <PolishHost />}
 		</body>
 		</html>
 	);

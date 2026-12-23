@@ -1,6 +1,6 @@
 /**
  * Where each demo course's map opens on Edo's 14" window (1512×982), on the
- * demo seed's graphs (the logbook seed, 14 Nov 2026): on its course page,
+ * demo seed's graphs (14 Nov 2026): on its course page,
  * on Home and in the enlarged map, one camera on each. Edo's ruling (14 Nov 2026): "You are here" and every topic it leads
  * to are whole, at 80% or more; a card cut at the frame's edge elsewhere is
  * fine, and a map is never shrunk or moved just to avoid one. The view
