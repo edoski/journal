@@ -16,7 +16,7 @@ export function Tile({ of }: { of?: Named }) {
 const SIGNS = { turn: "ask", due: "due", new: "arrow" } as const;
 export const Status = ({ of: { live, kind, reason } }: { of: Row }) =>
   live ? (
-    <em className="turn">
+    <em className="yours">
       <i className="sd" />
       Writing
     </em>

@@ -29,7 +29,7 @@ h1 { font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -.02e
 :is(.ln1, .sr, .sc, .sk, .ar, .line).on { background: var(--on); color: var(--ink); }
 /* a sign and its words */
 :is(aside, .card, .now) em { display: flex; align-items: center; gap: 5px; margin-left: auto; padding-left: 10px; flex: none; white-space: nowrap; color: var(--quiet); }
-em.turn { color: var(--pen) !important; }
+em.yours { color: var(--pen) !important; }
 /* a course's letters, and round them how far he is */
 .mo {
   --px: 28px; flex: none; width: var(--px); height: var(--px); border-radius: calc(var(--px) * .29); display: grid; place-items: center;
