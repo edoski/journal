@@ -242,12 +242,24 @@ test("cited passages: by page number, else by the reference's own words", async 
   events.push(w.event("2027-01-04", "la/kernel", "start", {}, "k1"));
   const text = await opening(events, "2027-01-04", "la/kernel", ["k1"]);
   assert(text.includes("--- Lecture 2\n"), "a web page has no page numbers");
+  const list = '<ul><li class="x"> <a href="#n">The null space</a></li></ul>';
+  const picture = `<p>data:${"QUJD".repeat(50_000)}</p>`;
+  const page = `${list}${"<p>Rows.</p>\n".repeat(800)}<h2>The null space</h2>`;
+  writeFileSync(join(dir, "list.html"), page);
+  writeFileSync(join(dir, "picture.md"), `${picture}\n## The null space\nSolve it.`);
+  map.sources = { list: { path: "list.html" }, picture: { path: "picture.md" } };
+  map.topics.kernel!.refs = ["list", "picture"].map((source) => ({ source, at: "The null space" }));
+  const began = performance.now();
+  const [own, drawn] = (await cited(map, "kernel")).passages;
+  assert(own!.page > 1 && own!.text.endsWith("The null space"), "not its list of contents");
+  assert(drawn!.text.endsWith("Solve it.") && performance.now() - began < 2000, "nor a picture");
   assert.match(text, /hold on every page\nhis rules: Leave the hand-in to me\.\n\n/);
 });
 
 type Step = { reply: object; pace?: number; also?: Step } | { course: object } | { fail: string };
-/** A tutor on a small record in memory. `script`: one reply a model call; it gets the prompt. */
-async function room(events: Event[], script: ((text: string, back?: string) => Step)[]) {
+type Script = ((text: string, back?: string) => Step)[]; // one reply a model call; it gets the prompt
+/** A tutor on a small record in memory. */
+async function room(events: Event[], script: Script, more?: () => Promise<string>) {
   const texts: string[] = [];
   const path = join(dir, `${Math.random()}.sock`);
   let wrong: unknown; // what the script did not expect
@@ -277,6 +289,7 @@ async function room(events: Event[], script: ((text: string, back?: string) => S
     day: () => "2027-01-05",
     changed() {},
     words: (x) => words.push(x),
+    more,
     claude,
     home: dir,
   });
@@ -450,6 +463,19 @@ test("a typed change is saved once, and he is told what was saved, in the app's 
   r.say("sure?", "home");
   await r.told();
   assert.equal(r.texts.length, 5, "a turn without a change is one model call");
+});
+
+test("a change and new files asked for in one message: he is told both, whichever comes first", async () => {
+  const read = { course: "la", why: "He asks.", read: true };
+  for (const calls of [[JAN12, read], [read, JAN12], [{ ...JAN12, read: true }]]) {
+    const events = w.taught(dir);
+    const course = calls.map((course) => () => ({ course }));
+    const end = () => ({ reply: { change: true, say: "" } });
+    const r = await room(events, [...course, end], async () => "LA has 1 new file.");
+    r.say("the exam is on the 12th, and read the new slides", "home");
+    await r.told();
+    assert.equal(last(events).body.say, `${FACT} LA has 1 new file.`);
+  }
 });
 
 test("when nothing was saved, no reply can say that something was", async () => {

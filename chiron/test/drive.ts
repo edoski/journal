@@ -37,6 +37,7 @@ export interface Ask {
 export type Step =
   | { reply: Reply | { change?: boolean; say: string }; pace?: number }
   | { course: Partial<Patch> }
+  | { found: object } // what a file holds, or the files together
   | { fail: "offline" | "signed out" | "died" }
   | { fail: "limit"; until: number };
 export type Tutor = (ask: Ask) => Step | Promise<Step>;

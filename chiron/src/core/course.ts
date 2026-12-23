@@ -1,7 +1,7 @@
 // The one way a course changes. He types, the tutor sends what changes, and this applies it to the course as it is now.
 import { z } from "zod";
 import { lastDay, over, studied } from "./exam.ts";
-import type { Course, Day, Event, Sitting } from "./log.ts";
+import type { Course, Day, Event, Sitting, Topic } from "./log.ts";
 import { attempts } from "./page.ts";
 import { plus } from "./review.ts";
 import { examOf, list, when } from "./views.ts";
@@ -68,6 +68,7 @@ export const patch = {
       "a standing rule for his lessons, in his words, only when he gives one: never a date, a result or how it went; null removes",
     ),
   hidden: z.boolean().optional().describe("he asked to delete the course, or to have it back"),
+  read: z.literal(true).optional().describe("he asked to read the new files in its folder"),
   undo: z.literal(true).optional().describe("alone: puts back the course before its last change"),
 };
 export type Patch = z.infer<z.ZodObject<typeof patch>>;
@@ -79,12 +80,18 @@ const merged = <T extends object>(old: T, change: object): T =>
 /** It asks for every topic, even those he leaves out: they may come back. */
 const whole = (c: Course, s: Sitting) => Object.keys(c.topics).every((t) => s.topics.includes(t));
 
+/** What only a reading adds: its files, all the pages of a topic, and the empty course a new one begins from. */
+interface Files {
+  sources?: Course["sources"];
+  topics?: Record<string, { refs?: Topic["refs"] }>;
+  base?: Course;
+}
 /** The course after this change, checked. What is wrong is thrown, in words the tutor can act on. */
-export function apply(events: readonly Event[], today: Day, p: Patch): Course {
+export function apply(events: readonly Event[], today: Day, p: Patch & Files): Course {
   const saved = events.flatMap((e) =>
     e.kind === "course" && e.course === p.course ? [e.body.map] : [],
   );
-  const before = saved.at(-1);
+  const before = saved.at(-1) ?? p.base;
   if (!before) throw new Error(`no course ${p.course}`);
   const answered = new Set(
     attempts(events).flatMap((a) => (a.course === p.course ? a.results.map((r) => r.topic) : [])),
@@ -130,6 +137,7 @@ export function apply(events: readonly Event[], today: Day, p: Patch): Course {
     for (const x of c.chapters) x.topics = x.topics.filter((t) => t !== from);
     for (const s of Object.values(c.sittings)) s.topics = swap(s.topics);
   }
+  c.sources = { ...c.sources, ...p.sources };
   if (p.arcs)
     c.chapters = p.arcs.map(({ title, was = title, topics }) => {
       const own = topics ?? c.chapters.find((x) => x.title === was)?.topics;
@@ -199,6 +207,8 @@ export function told(a: Course, b: Course): string {
   if (a.title !== b.title) out.push(`${a.title} is now called ${b.title}.`);
   if (a.archived !== b.archived)
     out.push(b.archived ? `${b.title} is hidden. Its record stays.` : `${b.title} is back.`);
+  if (a.folder !== b.folder)
+    out.push(`The folder of ${b.title} is now “${b.folder?.split("/").at(-1)}”.`);
 
   const parts = (c: Course) =>
     Object.entries(c.topics).flatMap(([k, t]) => (t.was ?? []).map((old) => [old, k] as const));
@@ -229,6 +239,19 @@ export function told(a: Course, b: Course): string {
   }
 
   const names = (ts: readonly string[]) => list(ts.map((t) => (b.topics[t] ?? a.topics[t])!.title));
+  const only = (x: Course, y: Course) =>
+    Object.entries(x.sources).flatMap(([k, s]) =>
+      y.sources[k] ? [] : [s.title ?? k.split("/").at(-1)!],
+    );
+  const few = (all: string[], what: string) =>
+    all.length > 3 ? `${all.length} ${what}` : list(all);
+  const [more, less] = [only(b, a), only(a, b)];
+  const paged = Object.entries(a.topics).flatMap(([t, { title }]) =>
+    b.topics[t]?.refs.some(({ source: s }) => b.sources[s] && !a.sources[s]) ? [title] : [],
+  );
+  const pages = paged.length ? `, with new pages for ${few(paged, "topics")}` : "";
+  if (more.length) out.push(`${few(more, "files")} ${is(more)} read into ${b.title}${pages}.`);
+  if (less.length) out.push(`${few(less, "files")} ${is(less)} no longer part of ${b.title}.`);
   const arc = (c: Course, t: string) => c.chapters.find((x) => x.topics.includes(t))?.title;
   for (const [t, from] of Object.entries(a.topics))
     if (into.has(t) && !b.topics[t])
@@ -249,10 +272,21 @@ export function told(a: Course, b: Course): string {
   }
 
   const [from, to] = [a.chapters.map((x) => x.title), b.chapters.map((x) => x.title)];
-  if (!same(from, to)) out.push(`The arcs are now ${to.join(", ")}.`);
-  const moved = Object.keys(b.topics).filter((t) => {
-    const [x, y] = [arc(a, t), arc(b, t)!];
-    return !apart.has(t) && x !== y && (!x || to.includes(x) || from.includes(y)); // else its arc was only renamed
+  const extra = to.filter((x) => !from.includes(x));
+  const kept = same([...from, ...extra], to); // else the line below names them all
+  if (!kept) out.push(`The arcs are now ${to.join(", ")}.`);
+  const fresh = (t: string) => !a.topics[t] && !apart.has(t);
+  for (const { title, topics } of b.chapters) {
+    const own = topics.filter(fresh);
+    const arc = kept && !from.includes(title);
+    if (own.length) out.push(`New ${arc ? "arc" : "in"} ${title}: ${names(own)}.`);
+    else if (arc) out.push(`${title} is a new arc.`);
+    const left = own.filter((t) => b.topics[t]!.out);
+    if (left.length) out.push(`${names(left)} ${is(left)} left out.`);
+  }
+  const moved = Object.keys(a.topics).filter((t) => {
+    const [x, y] = [arc(a, t), arc(b, t)];
+    return y && x !== y && (!x || to.includes(x) || from.includes(y)); // else its arc was only renamed
   });
   for (const [title, ts] of Map.groupBy(moved, (t) => arc(b, t)))
     out.push(`${names(ts)} ${is(ts)} now in ${title}.`);

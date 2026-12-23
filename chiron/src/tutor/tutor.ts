@@ -1,6 +1,6 @@
 // One turn of the tutor. A process is only working memory: what it needs is in the record, so any can be dropped.
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { ReadableStream } from "node:stream/web";
 import {
   createSdkMcpServer,
@@ -16,16 +16,7 @@ import { marked, page as meaning, pageOf, place, turnId } from "../core/page.ts"
 import { read } from "../core/review.ts";
 import { mark } from "../core/views.ts";
 import { courses, home, names, news, opening, photos } from "./brief.ts";
-import {
-  accounts,
-  DEFAULT,
-  environment,
-  executable,
-  lost,
-  reason,
-  trouble,
-  type Why,
-} from "./claude.ts";
+import { type App, ended, heard, launch, lost, others, trouble, type Why } from "./claude.ts";
 import { badMarks, clean, line, type Reply, refusals, reply, unclaimed } from "./tools.ts";
 import { type Shown, shown } from "./words.ts";
 
@@ -36,7 +27,6 @@ const isLesson = (page: PageId) => page.includes("/"); // not Home, nor a course
 const CHANGE = `Changes a course he told you about. Send only what changes; all else stays.
 Only what he said, never a guess: if his words fit two courses, exams, topics or dates, even when one seems likelier, or that date has passed, ask him instead.
 A date he states is confirmed; "maybe", or two dates, is not. A day without its month is in the month of the date it replaces, else the next one ahead.`;
-const prompt = (file: string) => readFileSync(join(import.meta.dirname, file), "utf8");
 
 interface Live {
   day: Day;
@@ -51,6 +41,7 @@ interface Turn {
   to: string[]; // fixed as it starts: what it answers, and the reply's id
   rows: Event[]; // the page as it starts
   changed: string; // what was saved for these messages, in the app's words
+  more?: string; // and what is new in a folder
   shown: Shown;
   why: Why;
   refused?: true;
@@ -58,15 +49,13 @@ interface Turn {
   saved?: true;
 }
 
-export function createTutor(x: {
-  record: { events(): readonly Event[]; add(e: Event): boolean };
-  day(): Day;
-  changed(): void;
-  words(w: Words): void;
-  claude?: string;
-  account?(): string | undefined; // the one he picked, T3's default until then
-  home: string; // the app's folder: his photos, and Claude's own
-}) {
+export function createTutor(
+  x: App & {
+    record: { events(): readonly Event[]; add(e: Event): boolean };
+    words(w: Words): void;
+    more?(course: string): Promise<string>; // reads what is new in its folder: the line he reads
+  },
+) {
   const lives = new Map<PageId, Live>(); // the page he opened last is last
   const turns = new Map<PageId, Turn>();
   const troubles = new Map<PageId, string>();
@@ -103,10 +92,11 @@ export function createTutor(x: {
 
   function open(page: PageId): Live {
     const { course } = look(page);
-    const empty = join(x.home, "empty"); // for a course without a folder
-    mkdirSync(empty, { recursive: true });
-    const cwd = course?.folder && existsSync(course.folder) ? course.folder : empty;
-    const sources = Object.values(course?.sources ?? {}).map((s) => dirname(resolve(cwd, s.path)));
+    const own = launch(x, isLesson(page) ? "tutor.md" : "home.md");
+    if (course?.folder && existsSync(course.folder)) own.cwd = course.folder;
+    const dirs = Object.values(course?.sources ?? {}).map((s) =>
+      dirname(resolve(own.cwd!, s.path)),
+    );
     let put!: (m: SDKUserMessage) => void;
     const said = new ReadableStream<SDKUserMessage>({
       start: (to) => {
@@ -122,21 +112,13 @@ export function createTutor(x: {
     const run = query({
       prompt: said,
       options: {
-        model: "claude-opus-5-6",
+        ...own,
         effort: "high",
-        systemPrompt: prompt(isLesson(page) ? "tutor.md" : "home.md"),
         tools: isLesson(page) ? [...FILES, ...WEB] : [],
         allowedTools: [...WEB, "mcp__app__reply", "mcp__app__course"],
-        permissionMode: "dontAsk", // reading inside these folders needs no asking; anything else is refused
-        cwd,
-        additionalDirectories: [...new Set(sources)].filter((dir) => existsSync(dir)),
+        additionalDirectories: [...new Set(dirs)].filter((dir) => existsSync(dir)),
         mcpServers: { app: createSdkMcpServer({ name: "app", tools, alwaysLoad: true }) },
-        strictMcpConfig: true,
-        settingSources: [],
-        persistSession: false,
         includePartialMessages: true,
-        env: environment(join(x.home, "claude"), x.account?.()),
-        pathToClaudeCodeExecutable: x.claude ?? executable(),
       },
     });
     const live: Live = {
@@ -161,10 +143,8 @@ export function createTutor(x: {
       for await (const m of run) {
         const turn = mine();
         if (!turn) continue;
-        const why = reason(m);
-        if (why?.is !== turn.why?.is) turn.why = why ?? turn.why; // the first to say "limit" also says until when
-        const waiting = m.type === "system" && m.subtype === "api_retry" && m.usage_limit; // for hours
-        if (m.type === "result" || waiting) end(page, turn);
+        turn.why = heard(m, turn.why);
+        if (ended(m)) end(page, turn);
         if (m.type !== "stream_event") continue;
         const e = m.event;
         if (e.type === "content_block_start") {
@@ -231,30 +211,30 @@ export function createTutor(x: {
   });
 
   /** Applied to the course as it is at this moment, checked, and saved whole. */
-  function change(page: PageId, live: Live, p: Patch) {
+  async function change(page: PageId, live: Live, { read: more, ...p }: Patch) {
     const turn = turns.get(page);
     if (turn?.live !== live || turn.saved) return answer("This turn is over.");
-    const events = x.record.events();
-    try {
-      const map = apply(events, x.day(), p);
-      const gone = Object.values(map.topics).flatMap((t) => t.was ?? []);
-      if (gone.some((t) => turns.has(`${p.course}/${t}`)))
-        throw new Error("he is on that topic’s page, so merge the other topic into it");
-      const id = `${turnId(turn.to)}/${events.length}`;
-      if (!add(p.course, turn, id, { kind: "course", body: { map, why: p.why } }))
-        throw new Error("the disk is full");
-    } catch (e) {
-      const again = turn.failed
-        ? "Do not try again: tell him"
-        : "Correct only that and send it again";
-      turn.failed = true;
-      return answer(`Not saved: ${(e as Error).message}. ${again}.`, { isError: true });
-    }
-    turn.changed = changes(turn.to);
-    turn.failed = false;
-    // Each was told the old course, and a merge gives his messages other names. The next turn starts from the record.
-    for (const [other, l] of lives)
-      if (isLesson(other) && place(other).course === p.course) l.day = "";
+    if (!more || Object.keys(p).length > 2)
+      try {
+        const events = x.record.events();
+        const map = apply(events, x.day(), p);
+        const gone = Object.values(map.topics).flatMap((t) => t.was ?? []);
+        if (gone.some((t) => turns.has(`${p.course}/${t}`)))
+          throw new Error("he is on that topic’s page, so merge the other topic into it");
+        const id = `${turnId(turn.to)}/${events.length}`;
+        if (!add(p.course, turn, id, { kind: "course", body: { map, why: p.why } }))
+          throw new Error("the disk is full");
+        turn.failed = false;
+        renew(p.course);
+      } catch (e) {
+        const again = turn.failed
+          ? "Do not try again: tell him"
+          : "Correct only that and send it again";
+        turn.failed = true;
+        return answer(`Not saved: ${(e as Error).message}. ${again}.`, { isError: true });
+      }
+    if (more) turn.more = await x.more?.(p.course);
+    turn.changed = [changes(turn.to), turn.more].filter(Boolean).join(" ");
     x.changed();
     return answer(
       `Saved. He will read: "${turn.changed}" Now \`reply\`. Leave \`say\` empty, unless part of his message is still unanswered.`,
@@ -311,8 +291,7 @@ export function createTutor(x: {
 
   function fail(page: PageId, why: Why, { rows, to }: Pick<Turn, "rows" | "to">) {
     const said = rows.some((e) => e.kind === "said" && to.includes(e.id));
-    const others = !!accounts()?.some((a) => a.id !== (x.account?.() ?? DEFAULT));
-    troubles.set(page, [changes(to), trouble(why, said, others)].filter(Boolean).join(" "));
+    troubles.set(page, [changes(to), trouble(why, said, others(x))].filter(Boolean).join(" "));
     x.changed();
   }
 
@@ -328,6 +307,16 @@ export function createTutor(x: {
   function close(page: PageId) {
     lives.get(page)?.close();
     lives.delete(page);
+  }
+
+  // He picked another account, or this course changed: its tutors know the old one, and a merge renames his messages.
+  // What is idle goes now; where a reply is on its way, the next turn starts from the record.
+  function renew(course?: string) {
+    for (const [page, live] of [...lives]) {
+      if (course && !(isLesson(page) && place(page).course === course)) continue;
+      if (turns.has(page)) live.day = "";
+      else close(page);
+    }
   }
 
   /** He is on this page, or about to be. */
@@ -408,13 +397,7 @@ export function createTutor(x: {
       this.warm(page);
       x.changed();
     },
-    /** He picked another account. What is idle goes now; where a reply is on its way, the next turn starts anew. */
-    renew() {
-      for (const [page, live] of [...lives]) {
-        if (turns.has(page)) live.day = "";
-        else close(page);
-      }
-    },
+    renew,
     trouble: (page: PageId) => troubles.get(page),
     /** Each page where a reply is on its way, with the messages it answers. */
     busy: () => new Map([...turns].flatMap(([page, t]) => (t.saved ? [] : [[page, t.to]]))),

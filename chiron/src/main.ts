@@ -9,6 +9,7 @@ import {
   ipcMain,
   Menu,
   type MenuItemConstructorOptions,
+  Notification,
   nativeTheme,
   powerMonitor,
   protocol,
@@ -22,6 +23,7 @@ import { read, reveal, today as todays, wants } from "./core/review.ts";
 import { courseView, find, notice, pageView, todayView } from "./core/views.ts";
 import { addPhoto, photoFile } from "./photos.ts";
 import { accounts, DEFAULT } from "./tutor/claude.ts";
+import { createReader } from "./tutor/maps.ts";
 import { createTutor } from "./tutor/tutor.ts";
 
 const his = join(app.getPath("appData"), "Chiron");
@@ -49,16 +51,23 @@ function run() {
   const record = openRecord(home);
   let win: BrowserWindow | undefined;
   const tell = (name: string, value?: unknown) => win?.webContents.send(name, value);
-  const changed = () => tell("changed");
-  const tutor = createTutor({
-    record,
-    day,
-    changed,
-    words: (w) => tell("words", w),
-    claude: env.CHIRON_CLAUDE,
-    account: () => record.kept("account"),
-    home,
+  const changed = () => {
+    tell("changed");
+    reader.go();
+  };
+  const account = () => record.kept("account");
+  const own = { record, day, changed, claude: env.CHIRON_CLAUDE, account, home };
+  const reader = createReader({
+    ...own,
+    busy: () => tutor.busy().size > 0,
+    renew: (course) => tutor.renew(course),
+    ready(line) {
+      if (win?.isFocused()) return;
+      const body = line.replace(/\\[()]|\$/g, ""); // it draws no maths
+      new Notification({ title: "Chiron", body }).on("click", show).show();
+    },
   });
+  const tutor = createTutor({ ...own, words: (w) => tell("words", w), more: reader.more });
   const photos = (page: PageId): string[] => JSON.parse(record.kept(photosOf(page)) ?? "[]");
   const keepPhotos = (page: PageId, ids: string[]) => {
     record.keep(photosOf(page), ids.length ? JSON.stringify(ids) : null);
@@ -70,7 +79,7 @@ function run() {
     moved: (page: PageId) => record.kept(movedOf(page)),
     busy: tutor.busy(),
     trouble: tutor.trouble,
-    notice: notice(record),
+    notice: (!record.damaged && reader.notice()) || notice(record),
   });
   const event = (page: PageId, id: string = randomUUID()) => ({
     id,
@@ -105,7 +114,7 @@ function run() {
   };
 
   let first = true;
-  const calls: Omit<Chiron, "onChanged" | "onWords" | "onMenu"> = {
+  const calls: Omit<Chiron, "folder" | "onChanged" | "onWords" | "onMenu"> = {
     async today() {
       return todayView(record.events(), day(), now());
     },
@@ -161,11 +170,19 @@ function run() {
       keepPhotos(page, all.toSpliced(all.indexOf(photo), 1));
       rmSync(photoFile(home, photo), { force: true });
     },
-    async restore() {
-      record.restore();
+    async heed(how, id = "") {
+      if (record.damaged) record.restore();
+      else reader[how](id);
       changed();
     },
   };
+  ipcMain.handle("folder", async (_, ...dropped: string[]) => {
+    const from = { properties: ["openDirectory" as const] };
+    const all = dropped.length ? dropped : (await dialog.showOpenDialog(win!, from)).filePaths;
+    const paths = all.filter(Boolean); // a picture out of a web page has none
+    if (!record.damaged) for (const path of paths) void reader.begin(path);
+    return !!paths.length;
+  });
   for (const [name, call] of Object.entries(calls))
     ipcMain.handle(name, (_, ...args) => (call as (...args: unknown[]) => unknown)(...args));
 
@@ -220,7 +237,7 @@ function run() {
     click: () => (win ? tell("menu", name) : show()),
   });
   /** T3 Code's accounts, by its names. A tick is on the one in use, and on none if that has gone. */
-  const account = (): MenuItemConstructorOptions[] => {
+  const listed = (): MenuItemConstructorOptions[] => {
     const all = accounts();
     if (!all?.length)
       return [{ label: `${all ? "No" : "Can’t read the"} accounts in T3 Code`, enabled: false }];
@@ -254,7 +271,7 @@ function run() {
             { role: "togglefullscreen" },
           ],
         },
-        { label: "Account", submenu: account() },
+        { label: "Account", submenu: listed() },
         { role: "window", submenu: [{ role: "minimize" }, { role: "zoom" }, { role: "close" }] },
       ]),
     );
@@ -274,10 +291,12 @@ function run() {
   app.on("window-all-closed", () => {}); // a closed window stops no reply; the Dock opens it again
   app.on("will-quit", () => {
     tutor.quit();
+    reader.quit();
     record.copy();
     record.close();
   });
   // All of it is saved. Chromium can take minutes to leave a busy Mac, and until then the Dock opens nothing.
   app.on("quit", () => process.kill(process.pid, "SIGKILL"));
   show();
+  reader.act(); // he quit while it was reading
 }

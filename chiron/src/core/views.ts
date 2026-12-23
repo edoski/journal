@@ -1,6 +1,6 @@
 // What the window shows, as finished text. An answer, a stored question or a question's topics never leave here.
 import type { Course, Hit, Page, PageId, Today, Turn } from "../api.ts";
-import { ahead, dateOf, finished, NEVER } from "./exam.ts";
+import { ahead, arcs, dateOf, finished, NEVER } from "./exam.ts";
 import type { Day, Event, Course as Map_, Record_, Sitting } from "./log.ts";
 import type { Page as Read } from "./page.ts";
 import { type Attempt, marked, pageOf, page as readPage, turnId } from "./page.ts";
@@ -24,6 +24,8 @@ const long = dates({ day: "numeric", month: "long" });
 const full = dates({ weekday: "long", day: "numeric", month: "long" });
 const weekday = dates({ weekday: "long" });
 
+/** Without accents and capitals. */
+export const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 /** "Rank, Kernel and Trace"; past five, how many more. */
 export const list = (names: readonly string[], last = "and") => {
   const said = names.length > 5 ? [...names.slice(0, 4), `${names.length - 4} more`] : names;
@@ -67,7 +69,7 @@ export function notice(r: Record_): Today["notice"] {
   if (r.damaged?.day)
     return {
       text: `Your record is damaged. The copy from ${long(r.damaged.day)} is good. Open it?`,
-      act: "restore",
+      act: "heed",
     };
   if (r.damaged)
     return { text: "Your record is damaged and has no good copy. Nothing will be saved." };
@@ -323,7 +325,7 @@ export function courseView(events: readonly Event[], day: Day, id: string, x: No
         return `At this pace ${n} won’t fit before ${long(date)}${maybe}: ${names}.`;
       }),
     ...desk(events, day, id, x),
-    arcs: map.chapters.map((c) => c.title),
+    arcs: arcs(map).map((c) => c.title),
     topics: own.map((x) => {
       const why = v.row(x)?.why;
       const fact = why
@@ -337,7 +339,7 @@ export function courseView(events: readonly Event[], day: Day, id: string, x: No
         page: x.key,
         title: v.topic(x),
         needs: x.needs.filter((n) => known.has(n)).map((n) => `${id}/${n}`),
-        arc: map.chapters.findIndex((c) => c.topics.includes(x.topic)),
+        arc: arcs(map).findIndex((c) => c.topics.includes(x.topic)),
         state: ({ new: 0, shaky: 1, solid: 2 } as const)[x.now.state],
         here: x === here,
         ...(fact && { fact }),
@@ -348,7 +350,6 @@ export function courseView(events: readonly Event[], day: Day, id: string, x: No
 
 export function find(events: readonly Event[], day: Day, words: string): Hit[] {
   const v = look(events, day);
-  const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   const want = fold(words).split(/\s+/).filter(Boolean);
   const hit = (s: string) => want.every((w) => fold(s).includes(w));
   const page = (x: Item): Hit => ({ title: v.topic(x), fact: v.title(x.course), page: x.key });

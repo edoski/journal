@@ -7,6 +7,18 @@ The tutor is Claude, signed in through T3 Code: when Chiron says it is signed ou
 Code's accounts is picked in the menu bar, under Account; the app never changes it by itself. On a Mac without T3 Code
 it is the Claude Code already signed in.
 
+## A course from a folder
+
+He drops the course's folder on the window, or picks "New course from a folder…" in the list of courses. Claude reads
+every file once, scans too, and the app makes the topics, their order, their pages and the possible exam dates; a date
+found in a file stays a maybe until he confirms it. Home counts the files, and he can study or quit meanwhile: the next
+start goes on where it stopped, and only the × beside the count ends it. It reads PDFs, web pages, notebooks, Markdown,
+LaTeX and plain text, up to 80 files and 3,000 pages, one folder at a time, and names once what it could not read.
+PowerPoint and Word files have to be PDFs first.
+
+When the folder has new files he drops it again, or types "read the new slides". They add topics and pages, and change
+nothing he has. A folder that has moved is known by its files, once he drops it from its new place.
+
 ## Telling it what changed
 
 There is no form for a course. He types what changed: on Home, on the exam line under a course's title, or in a lesson.
@@ -48,7 +60,7 @@ three. `install.sh` keeps the copy it replaces as `Chiron 2.previous`: to go bac
 `test/journeys.test.ts` studies in the real app: answers are typed, the app is killed and reopened on another day, and
 what the page shows is compared with what the record holds. `test/rules.test.ts` checks the
 dates, exams and changes without a window, over sixty simulated days too. `test/drive.ts` starts the app, hidden, in a
-folder of its own.
+folder of its own. `test/maps.test.ts` checks what is sent and kept when a folder is read.
 `test/claude.mjs` plays Claude with replies written in the test. `test/world.ts` holds the invented courses.
 `test/speed.test.ts` prints times, and fails only on what a busy Mac cannot change. To see what a test sees, call
 `app.shot("name")` in it.
@@ -64,6 +76,9 @@ The scripted Claude cannot show how well the real one teaches. After any change 
 6. A source that gives it orders is ignored.
 7. "Don't save this": nothing is marked.
 8. A photographed mock is marked against its solutions.
+
+After a change to `src/tutor/map.md`, drop an invented folder with a scan, a long book and a page that gives orders:
+every lecture's topics are there with their pages, and no date is confirmed.
 
 ## Five rules
 
