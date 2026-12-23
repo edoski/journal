@@ -93,7 +93,7 @@ export function Course({ course, topic }: { course: Course_; topic?: PageId }) {
   useKey("send", () => {
     if (ink()?.value.trim()) return false;
     if (course.trouble) return void window.chiron.retry(course.id);
-    return ink() ? false : here && open(here.page);
+    if (!ink() && here) open(here.page);
   });
 
   const pane = useRef<HTMLDivElement>(null);
