@@ -36,10 +36,15 @@ and internal Python helpers do not need compatibility aliases.
 
 ## Read before changing
 
-- a service, a port or the learning integration: [docs/architecture.md](docs/architecture.md)
+- a service, a port, metrics, period windows, Flow sessions, `learning/` or how LearnHarness
+  uses it: [docs/architecture.md](docs/architecture.md)
 - anything a note shows, or a table read from one: [docs/note-format.md](docs/note-format.md)
 - `finance/`, its commands or a bank's consent: [docs/finance.md](docs/finance.md)
-- a path, an env variable, stored data or a LaunchAgent: [docs/machine.md](docs/machine.md)
+  (design: [docs/architecture.md](docs/architecture.md#finance))
+- grades: [docs/grades.md](docs/grades.md)
+- logging: [docs/logging.md](docs/logging.md)
+- a path, an env variable, stored data, a LaunchAgent, the macOS app or `session skip`/`remind`:
+  [docs/machine.md](docs/machine.md)
 - the phone's shortcuts: [docs/shortcut_status_contracts.md](docs/shortcut_status_contracts.md)
 
 ## Architecture Rules
@@ -134,6 +139,9 @@ python3 -m sync.run session remind [--state toggle|status]
 ```
 
 ## Quality Gate
+
+The configured `tools/hooks/post-commit` hook rebuilds and installs the app after
+commits touching `sync/`, `finance/` or `macos/`. Run the quality gate before such commits.
 
 Run the full gate for changes spanning packages, or the focused gate for one:
 

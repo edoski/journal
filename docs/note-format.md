@@ -1,6 +1,7 @@
 # Note format
 
-The tables and sections the notes may contain. Anything else is rejected or rewritten.
+The formats of the tables and sections that Journal reads or generates. Leave all other text in
+a note as it is. `GRADES.md` is in [grades.md](grades.md).
 
 - Daily `STUDY` tables are canonical only when they include:
   - `| TIME | ACTIVITY | DURATION | INTERRUPT | BREAK |`

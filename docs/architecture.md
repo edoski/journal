@@ -56,7 +56,7 @@ background worker.
 - `DailyStatusSource`:
   - `target_days(anchor_day) -> tuple[date, ...]`
   - `load_training(day) -> TrainingStatus`
-  - `load_sleep(day) -> SleepPayload | None` (canonical keys only: `date`, `start`, `end`, `sleep_min`, `awake_min`, `awake_count`)
+  - `load_sleep(day) -> SleepPayload | None` (canonical keys only: `date`, `start`, `end`, `sleep_min`, `awake_min`)
 - `ScheduleSource.resolve_day(day) -> DayScheduleProfile`
 - `NoteStore`:
   - `read_or_create(path, template_path) -> list[str]`

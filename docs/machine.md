@@ -33,7 +33,7 @@ Operational guidance:
 - `sync.run session skip` is session-first: it no-ops unless Flow is currently in `Flow` phase and the latest Flow DB row is an open flow session.
 - `sync.run session remind` is session-first: it no-ops unless Flow is currently in `Flow` phase and the latest Flow DB row is an open flow session.
 - Logging is stderr-only; no app-level log file sink is used.
-- Launchd writes logs to `/tmp` and the application does not truncate them.
+- Launchd writes logs to `/tmp`, except the bank fetch's (below), and the application does not truncate them.
 
 Repository relocation:
 
@@ -42,8 +42,6 @@ Repository relocation:
 - LaunchAgents keep using `/Applications/Journal.app`; source edits alone do not
   update their bundled Python code.
 
-The configured `tools/hooks/post-commit` hook rebuilds and installs the app after
-commits touching `sync/`, `finance/` or `macos/`. Run the quality gate before such commits.
 
 ## Data and Cache Files
 
@@ -87,4 +85,7 @@ launchctl load ~/Library/LaunchAgents/com.edo.journal.skip.plist
 
 launchctl unload ~/Library/LaunchAgents/com.edo.journal.remind.plist
 launchctl load ~/Library/LaunchAgents/com.edo.journal.remind.plist
+
+launchctl unload ~/Library/LaunchAgents/com.edo.journal.finance.plist
+launchctl load ~/Library/LaunchAgents/com.edo.journal.finance.plist
 ```
