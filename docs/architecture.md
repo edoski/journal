@@ -32,6 +32,60 @@ totals are loaded in grouped queries. Learning derives topic standings from the
 observations in one pass per read. None of these require a persistent cache or
 background worker.
 
+## Services and ports
+
+### Application services
+
+- `DailySyncService`: builds and writes daily note metrics/frontmatter.
+- `PeriodSyncService`: period orchestration for weekly/monthly/yearly notes.
+  - period-specific rendering logic lives in `sync/periods/builders/`.
+  - media scanning is injected through `MediaSource` and passed into the period renderer as `MediaBundle`.
+  - bank data is injected through `FinanceSource` and passed to the builders as
+    `FinanceBundle` (`None` when finance is not set up: nothing new renders); the
+    service also publishes the monthly transactions notes.
+
+### Canonical rendering entrypoints
+
+- `render_chart(spec) -> list[str]` in `sync/writers/charts/api.py`
+- `render_table(spec) -> list[str]` in `sync/writers/tables/api.py`
+- Chart/table behavior is configured through typed specs; avoid ad-hoc markdown string-concatenation paths.
+
+### Ports
+
+- `StudySessionSource.load_sessions(day, day_schedule) -> list[StudySessionRecord]`
+- `DailyStatusSource`:
+  - `target_days(anchor_day) -> tuple[date, ...]`
+  - `load_training(day) -> TrainingStatus`
+  - `load_sleep(day) -> SleepPayload | None` (canonical keys only: `date`, `start`, `end`, `sleep_min`, `awake_min`, `awake_count`)
+- `ScheduleSource.resolve_day(day) -> DayScheduleProfile`
+- `NoteStore`:
+  - `read_or_create(path, template_path) -> list[str]`
+  - `publish(path, lines, expected=...) -> NotePublication`
+  - `update(path, updater, template_path=...) -> NotePublication`
+  - publication owns note locks, compare/no-op behavior, atomic replacement,
+    directory creation, and the canonical trailing newline
+- `DailyAggregateSource.load_for_dates(dates) -> dict[date, DailyAggregate]`
+- `MediaSource.scan(start, end) -> MediaBundle`
+- `FinanceSource.load(start, end) -> FinanceBundle | None`
+  - `None` means no finance store exists; an unreadable store or an invalid
+    `categories.toml` raises `FinanceUnavailableError` (in `sync/ports/finance.py`),
+    which the service turns into one line in the FINANCES section (SPENT `—`, no
+    transactions notes, one warning per process); every other section renders
+  - `FinanceBundle.entries` are categorised `FinanceEntry` rows (positive cents,
+    `flow` IN/OUT, `role` income/spending/investing/transfer/gift); `covered_from` is the
+    first day the bank data covers
+  - `MediaBundle.items` contains immutable period-ready `MediaItem` rows; period
+    rendering does not interpret podcast storage topology
+- `FlowSessionRepository` owns Flow connection lifecycle, session SQL,
+  stale-row repair, and transactions. `FlowStudySessionSource` delegates
+  persistence to it and owns session enrichment; pure dedupe/break/lunch/overrun
+  logic remains in `sync/study/enrichment.py`.
+- Metrics contracts are canonical across `sync/metrics`, `sync/application`, and `sync/periods`:
+  - `DailyAggregate`, `TrainingOccurrence`, `PeriodAggregate`, `MovingAverageAggregate`, `TrainingTypeSessionStat`, `MetricValue`
+  - `DailyAggregate.training_occurrences` stores complete immutable sessions for training-type duration, interrupt, and schedule aggregation
+- Year sync windows must carry explicit execution anchors:
+  - `YearWindow.target_date`
+
 ## Learning
 
 One workspace studies one course; its record is `.study/course.json` (schema 7).
