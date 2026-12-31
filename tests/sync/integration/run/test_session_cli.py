@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import sync.run.commands.session as session_cmd
 from sync.adapters.flow_sessions import FlowStudySessionSource
+from sync.adapters.json_last_sync import JsonLastSyncStore
 from sync.adapters.markdown_schedule import MarkdownScheduleSource
 from sync.study.core_data_time import datetime_to_core_data
 from sync.study.repository import FlowSessionRepository
@@ -182,12 +183,14 @@ def test_cmd_session_rename_updates_all_source_primary_keys(
 
     monkeypatch.setattr(repository, "rename_sessions", rename_after_target_is_printed)
 
+    JsonLastSyncStore().save(start.date() + session_cmd.datetime.timedelta(days=3))
     result = session_cmd.cmd_session_rename(
         argparse.Namespace(confirm=True, title="Architecture"),
         deps=deps,
     )
 
     assert result == 0
+    assert JsonLastSyncStore().load() == start.date()
     connection = sqlite3.connect(db_path)
     titles = connection.execute("SELECT ZTITLE FROM ZSESSION ORDER BY Z_PK").fetchall()
     connection.close()

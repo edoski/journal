@@ -73,7 +73,7 @@ and it exits when done; their source is in `macos/LaunchAgents/`:
   when Flow is quit, or on the hour while Flow stays open. Each run also catches up:
   every day since the last run that succeeded (yesterday at least, 14 days at most, as
   long as training state is kept), and the weeks, months and years, now over, that they
-  belong to. A past day that fails is logged and does not hold up the rest; the run then
+  belong to. A past day, week, month or year that fails is logged and does not hold up the rest; the run then
   exits 1 and the next one tries it again.
 - Bank fetch (`com.edo.journal.finance`): 07:30/13:30/19:30, `Umask` 077. Install only
   after the rebuilt app answers

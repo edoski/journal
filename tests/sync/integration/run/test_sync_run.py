@@ -22,6 +22,10 @@ class Run:
         self.sessions: set[date] = set()
         self.phone_days: set[date] = set()
         self.broken: set[date] = set()
+        self.broken_period = ""
+        self.conflicts: set[date] = set()
+        self.confirmed: list[date] = []
+        self.history_begins: date | None = date(2025, 1, 1)
         self.journal = journal
         run = self
 
@@ -31,12 +35,18 @@ class Run:
                 return FRIDAY
 
         class Sessions:
+            def first_session_day(self) -> date | None:
+                return run.history_begins
+
             def load_sessions(self, day: date, _schedule: object) -> list[str]:
                 return ["session"] if day in run.sessions else []
 
         class Status:
             def target_days(self, day: date) -> tuple[date, ...]:
                 return (*run.phone_days, day)
+
+            def confirm_written(self, day: date) -> None:
+                run.confirmed.append(day)
 
         class Schedule:
             def resolve_day(self, _day: date) -> None:
@@ -46,7 +56,9 @@ class Run:
             def __init__(self, **_kwargs: object) -> None:
                 pass
 
-            def sync_day(self, day: date, _sessions: list[str]) -> bool:
+            def sync_day(self, day: date, _sessions: list[str]) -> bool | None:
+                if day in run.conflicts:
+                    return None
                 if day in run.broken:
                     raise OSError("unreadable note")
                 run.synced.append(day.isoformat())
@@ -54,7 +66,10 @@ class Run:
 
         def period(name: str):
             def record(**kwargs: object) -> None:
-                run.synced.append(" ".join([name, *map(str, kwargs.values())]))
+                call = " ".join([name, *map(str, kwargs.values())])
+                if call == run.broken_period:
+                    raise OSError("unreadable note")
+                run.synced.append(call)
 
             return record
 
@@ -70,6 +85,7 @@ class Run:
 
     def all(self) -> int:
         self.synced.clear()
+        self.confirmed.clear()
         return cli.main(["period", "all"])
 
 
@@ -145,6 +161,48 @@ def test_a_day_that_fails_holds_up_nothing_else_and_is_tried_again(run: Run) -> 
     run.broken = set()
     assert run.all() == 0
     assert run.synced[:3] == ["2026-12-10", "2026-12-30", "2026-12-31"]
+
+
+def test_a_past_period_that_fails_holds_up_nothing_else(run: Run) -> None:
+    JsonLastSyncStore().save(date(2026, 12, 26))
+    run.sessions = {date(2026, 12, 26)}
+    run.broken_period = "weekly 2026-12-21 True"
+    assert run.all() == 1
+    assert run.synced[-5:] == ["monthly 2026-12 True", "yearly 2026", *CURRENT]
+    assert run.confirmed == []
+    assert JsonLastSyncStore().load() == date(2026, 12, 26)
+
+    run.broken_period = ""
+    assert run.all() == 0
+    assert run.confirmed == [date(2026, 12, 26), FRIDAY]
+
+
+def test_a_past_day_changed_meanwhile_is_tried_again(run: Run) -> None:
+    JsonLastSyncStore().save(date(2026, 12, 30))
+    run.sessions = run.conflicts = {date(2026, 12, 30)}
+    assert run.all() == 1
+    assert run.confirmed == [FRIDAY]
+    assert JsonLastSyncStore().load() == date(2026, 12, 30)
+
+
+@pytest.mark.parametrize("begins", [None, FRIDAY])
+def test_days_before_flows_history_are_left_alone(
+    run: Run, begins: date | None
+) -> None:
+    run.history_begins = begins
+    (run.journal / "2026-12-31.md").touch()
+    assert run.all() == 0
+    assert run.synced == ["2027-01-01", *CURRENT]
+
+
+def test_rewind_only_goes_back() -> None:
+    store = JsonLastSyncStore()
+    store.rewind(date(2026, 12, 20))
+    assert store.load() is None  # unknown already means every day kept
+    store.save(FRIDAY)
+    store.rewind(date(2026, 12, 20))
+    store.rewind(date(2026, 12, 25))
+    assert store.load() == date(2026, 12, 20)
 
 
 def test_stops_when_today_cannot_be_synced(run: Run) -> None:

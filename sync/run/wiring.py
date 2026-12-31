@@ -6,6 +6,7 @@ import datetime
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 from sync.adapters.storage_bootstrap import bootstrap_storage_layout
 from sync.adapters.finance_store import FinanceStoreSource
@@ -50,21 +51,36 @@ class DailyRun:
     """What one daily sync covered."""
 
     day: datetime.date
-    past_days: tuple[datetime.date, ...]
+    written: tuple[datetime.date, ...]
     failed: bool
+    status_source: ICloudDailyStatusSource
+
+    @property
+    def past_days(self) -> tuple[datetime.date, ...]:
+        return tuple(day for day in self.written if day != self.day)
+
+    def confirm(self) -> None:
+        """Let go of the phone's files: every note that needs them is written."""
+        for day in self.written:
+            self.status_source.confirm_written(day)
 
 
 def _days_to_catch_up(
-    day: datetime.date, last_sync: datetime.date | None
+    day: datetime.date,
+    last_sync: datetime.date | None,
+    history_begins: datetime.date | None,
 ) -> set[datetime.date]:
     """Past days that may still have something to take in.
 
     A day is complete only once a sync has run after it: Flow can be quit too late,
     or the Mac be asleep. Yesterday stays in, for a session that ran past midnight.
+    Days before Flow's history begins stay out: after a reset it would empty them.
     """
+    if history_begins is None:
+        return set()
     yesterday = day - datetime.timedelta(days=1)
     oldest = day - datetime.timedelta(days=TRAINING_KEEP_DAYS - 1)
-    first = max(oldest, min(last_sync or oldest, yesterday))
+    first = max(oldest, history_begins, min(last_sync or oldest, yesterday))
     return set(daterange(first, yesterday))
 
 
@@ -82,8 +98,10 @@ def run_daily_sync() -> DailyRun:
     )
 
     phone_days = set(status_source.target_days(day))
-    catch_up = _days_to_catch_up(day, JsonLastSyncStore().load())
-    past_days: list[datetime.date] = []
+    catch_up = _days_to_catch_up(
+        day, JsonLastSyncStore().load(), session_source.first_session_day()
+    )
+    written: list[datetime.date] = []
     failed = False
     for run_day in sorted(phone_days | catch_up | {day}):
         try:
@@ -92,38 +110,65 @@ def run_daily_sync() -> DailyRun:
             wanted = run_day == day or run_day in phone_days or bool(sessions)
             if not wanted and not os.path.exists(journal_path(f"{run_day}.md")):
                 continue
-            service.sync_day(run_day, sessions)
+            if service.sync_day(run_day, sessions) is None:
+                logger.warning("%s was not written; the next sync tries again", run_day)
+                failed = failed or run_day != day
+                continue
         except Exception:
             if run_day == day:
                 raise
             logger.exception("Could not sync %s; going on without it", run_day)
             failed = True
             continue
-        if run_day != day:
-            past_days.append(run_day)
-    return DailyRun(day=day, past_days=tuple(past_days), failed=failed)
+        written.append(run_day)
+    return DailyRun(
+        day=day, written=tuple(written), failed=failed, status_source=status_source
+    )
 
 
-def _run_past_periods(run: DailyRun) -> None:
+def _run_past_periods(run: DailyRun) -> bool:
     """Sync the weeks, months and years, now over, that the past days belong to."""
     this_week = iso_week_range(run.day)[0]
-    for week in sorted({iso_week_range(day)[0] for day in run.past_days} - {this_week}):
-        run_weekly_sync(date_arg=week.isoformat(), no_cleanup=True)
+    weeks = {iso_week_range(day)[0] for day in run.past_days} - {this_week}
     months = {f"{day:%Y-%m}" for day in run.past_days} - {f"{run.day:%Y-%m}"}
-    for month in sorted(months):
-        run_monthly_sync(month_arg=month, no_cleanup=True)
-    for year in sorted({day.year for day in run.past_days} - {run.day.year}):
-        run_yearly_sync(year_arg=str(year))
+    years = {day.year for day in run.past_days} - {run.day.year}
+    periods: list[tuple[str, Callable[[], None]]] = [
+        *(
+            (
+                f"week of {week}",
+                partial(run_weekly_sync, date_arg=f"{week}", no_cleanup=True),
+            )
+            for week in sorted(weeks)
+        ),
+        *(
+            (month, partial(run_monthly_sync, month_arg=month, no_cleanup=True))
+            for month in sorted(months)
+        ),
+        *(
+            (f"{year}", partial(run_yearly_sync, year_arg=f"{year}"))
+            for year in sorted(years)
+        ),
+    ]
+    succeeded = True
+    for name, sync in periods:
+        try:
+            sync()
+        except Exception:
+            logger.exception("Could not sync %s; going on without it", name)
+            succeeded = False
+    return succeeded
 
 
 def run_all_sync() -> bool:
-    """Sync every note that needs it; False when a past day could not be."""
+    """Sync every note that needs it; False when something past could not be."""
     run = run_daily_sync()
-    _run_past_periods(run)
+    periods_done = _run_past_periods(run)
+    if periods_done:
+        run.confirm()
     run_weekly_sync(date_arg=None, no_cleanup=False)
     run_monthly_sync(month_arg=None, no_cleanup=False)
     run_yearly_sync(year_arg=None)
-    if run.failed:
+    if run.failed or not periods_done:
         return False
     JsonLastSyncStore().save(run.day)
     return True

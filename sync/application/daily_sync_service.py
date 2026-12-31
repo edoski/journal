@@ -47,7 +47,11 @@ class DailySyncService:
         day: datetime.date,
         sessions: list[StudySessionRecord],
     ) -> bool | None:
-        """Synchronize the daily note for a specific date."""
+        """Synchronize one day's note.
+
+        True when it changed, False when it already held everything, None when it
+        could not be written this time.
+        """
         today_str = day.isoformat()
         file_path = os.path.join(self.journal_dir, f"{today_str}.md")
         self.training_state_store.prune(keep_days=TRAINING_KEEP_DAYS)
@@ -73,8 +77,7 @@ class DailySyncService:
                 "Detected concurrent update while syncing %s; skipped write.",
                 file_path,
             )
-            return False
-        self.status_source.confirm_written(day)
+            return None
         if not publication.changed:
             return False
 

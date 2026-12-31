@@ -362,7 +362,7 @@ class ICloudDailyStatusSource(DailyStatusSource):
             dict[str, list[TrainingEntryPayload]],
         ] = {}
         self._sleep_by_day: dict[datetime.date, SleepPayload] = {}
-        # Claimed files, each with the days whose notes do not hold it yet.
+        # Claimed files, each with the days still to be written from it.
         self._unwritten: dict[tuple[str, str], set[datetime.date]] = {}
 
     def target_days(self, anchor_day: datetime.date) -> tuple[datetime.date, ...]:
@@ -443,7 +443,7 @@ class ICloudDailyStatusSource(DailyStatusSource):
                     source_payload = day_payload.setdefault(source_kind, [])
                     source_payload.append(entry)
                     payload_days.add(payload_day)
-                resolved_days.update(payload_days)
+                    resolved_days.add(payload_day)
             except ValueError as exc:
                 logger.error("%s: %s", filename, exc)
                 _quarantine_status_file(filename, parsed_path)

@@ -194,3 +194,22 @@ def test_payload_outlives_a_sync_that_fails_before_the_note(monkeypatch, tmp_pat
     assert len(list(pending.iterdir())) == 1
     retry.confirm_written(day)
     assert list(pending.iterdir()) == []
+
+
+def test_valid_entries_before_an_invalid_one_still_reach_their_day(
+    monkeypatch, tmp_path
+):
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    module = "sync.adapters.icloud_status."
+    monkeypatch.setattr(module + "ICLOUD_JOURNALSYNC_DIR", str(inbox))
+    monkeypatch.setattr(module + "STATUS_STAGING_DIR", str(tmp_path / "pending"))
+    monkeypatch.setattr(module + "STATUS_INVALID_DIR", str(tmp_path / "invalid"))
+    entries = [{"date": "2026-02-10"}, {"date": "2026-02-14"}]
+    (inbox / "workout_status.json").write_text(json.dumps(entries))
+
+    adapter = ICloudDailyStatusSource()
+    day = datetime.date(2026, 2, 13)
+    assert adapter.target_days(day) == (datetime.date(2026, 2, 10), day)
+    assert adapter.load_training(datetime.date(2026, 2, 10)).workout_done is True
+    assert len(list((tmp_path / "invalid").iterdir())) == 1

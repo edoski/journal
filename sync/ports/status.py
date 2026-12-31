@@ -24,5 +24,5 @@ class DailyStatusSource(Protocol):
         ...
 
     def confirm_written(self, day: datetime.date) -> None:
-        """The day's note holds its payloads, so they need not be kept."""
+        """Every note that needs the day's payloads has them: stop keeping them."""
         ...

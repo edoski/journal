@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
-
 from sync.contracts.status import SleepPayload
+
+
+# The keys the sync writes, in the order they open the frontmatter. Every other
+# line is the owner's and stays as it is.
+OWNED_KEYS = ("study", "sleep", "workout", "stretch")
 
 
 def _sleep_minutes_from_payload(sleep_data: SleepPayload) -> float:
@@ -50,61 +53,38 @@ def update_frontmatter(
     ):
         return final_lines, changes
 
-    fm_lines = final_lines[first_dash_idx + 1 : second_dash_idx]
+    owned: dict[str, str] = {}
+    others: list[str] = []
+    for line in final_lines[first_dash_idx + 1 : second_dash_idx]:
+        key, separator, value = line.partition(":")
+        if separator and key in OWNED_KEYS:
+            owned[key] = value.strip()
+        else:
+            others.append(line)
 
-    # Parse frontmatter preserving order
-    fm_data: OrderedDict[str, str] = OrderedDict()
-    fm_order: list[str] = []
-    for line in fm_lines:
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if ":" not in stripped:
-            continue
-        key, value = stripped.split(":", 1)
-        key = key.strip()
-        value = value.strip()
-        if key not in fm_order:
-            fm_order.append(key)
-        fm_data[key] = value
-
-    def set_value(key: str, value: str) -> None:
-        old_value = fm_data.get(key, "")
-        if old_value != value:
-            changes[key] = value
-        if key not in fm_order:
-            fm_order.append(key)
-        fm_data[key] = value
-
-    set_value("study", study_str)
-
-    if workout_done:
-        set_value("workout", "true")
-    else:
-        current = fm_data.get("workout", "")
-        set_value("workout", current if current else "false")
-
-    if stretch_done:
-        set_value("stretch", "true")
-    else:
-        current = fm_data.get("stretch", "")
-        set_value("stretch", current if current else "false")
-
+    values = {
+        "study": study_str,
+        "workout": "true" if workout_done else owned.get("workout") or "false",
+        "stretch": "true" if stretch_done else owned.get("stretch") or "false",
+    }
     if sleep_data is not None:
         total_min = _sleep_minutes_from_payload(sleep_data)
         hours = int(total_min) // 60
         mins = int(total_min) % 60
-        sleep_str = f"{hours}h{mins:02d}m" if mins else f"{hours}h"
-        set_value("sleep", sleep_str)
+        values["sleep"] = f"{hours}h{mins:02d}m" if mins else f"{hours}h"
 
-    # Enforce canonical order: study, sleep, workout, stretch, then rest
-    canonical_order = ["study", "sleep", "workout", "stretch"]
-    ordered_keys = [k for k in canonical_order if k in fm_order]
-    ordered_keys += [k for k in fm_order if k not in canonical_order]
-    new_fm_lines = [f"{key}: {fm_data.get(key, '')}".rstrip() for key in ordered_keys]
+    for key, value in values.items():
+        if owned.get(key, "") != value:
+            changes[key] = value
+        owned[key] = value
+
+    owned_lines = [
+        f"{key}: {owned[key]}".rstrip() for key in OWNED_KEYS if key in owned
+    ]
     return (
         final_lines[: first_dash_idx + 1]
-        + new_fm_lines
+        + owned_lines
+        + others
         + final_lines[second_dash_idx:],
         changes,
     )

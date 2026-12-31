@@ -405,3 +405,10 @@ class FlowSessionRepository:
             breaks=breaks,
             deleted_interruptions=deleted_interruptions,
         )
+
+    def first_session_day(self) -> datetime.date | None:
+        """Return the day Flow's history begins, or None when it is empty."""
+        with self._connection(True) as connection:
+            row = connection.execute("SELECT min(ZSTARTEDAT) FROM ZSESSION").fetchone()
+        started = core_data_to_datetime(row[0]) if row and row[0] is not None else None
+        return started.date() if started else None

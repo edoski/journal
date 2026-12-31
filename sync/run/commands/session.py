@@ -11,6 +11,7 @@ from collections.abc import Callable
 from typing import TypedDict
 
 from sync.adapters.flow_sessions import FlowStudySessionSource
+from sync.adapters.json_last_sync import JsonLastSyncStore
 from sync.adapters.markdown_schedule import MarkdownScheduleSource
 from sync.contracts.study import StudySessionRecord
 from sync.log import get_logger
@@ -157,6 +158,12 @@ def _undo_preview_payload(
     }
 
 
+def _sync_again(session: CliSession) -> None:
+    """The session's note may be older than the days the next sync looks at."""
+    if session["start"] is not None:
+        JsonLastSyncStore().rewind(session["start"].date())
+
+
 def cmd_session_rename(
     args: argparse.Namespace,
     *,
@@ -196,6 +203,7 @@ def cmd_session_rename(
     except Exception as exc:
         print(f"Error: could not open database: {exc}")
         return 1
+    _sync_again(focus)
     print(f'\nUpdated session title to "{args.title}"')
     return 0
 
@@ -268,6 +276,7 @@ def cmd_session_undo(
     except Exception as exc:
         print(f"Error: could not open database: {exc}")
         return 1
+    _sync_again(focus)
     total_interruptions = undo_result.deleted_interruptions
     print(f"Deleted session(s). Interruptions deleted: {total_interruptions}")
     return 0

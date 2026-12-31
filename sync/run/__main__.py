@@ -19,7 +19,9 @@ def _dispatch(args: argparse.Namespace) -> int:
         if command == "all":
             return 0 if wiring.run_all_sync() else 1
         if command == "daily":
-            return 1 if wiring.run_daily_sync().failed else 0
+            run = wiring.run_daily_sync()
+            run.confirm()
+            return 1 if run.failed else 0
         if command == "weekly":
             wiring.run_weekly_sync(date_arg=args.date, no_cleanup=args.no_cleanup)
         if command == "monthly":
