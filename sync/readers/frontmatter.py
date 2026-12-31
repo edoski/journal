@@ -11,6 +11,8 @@ def parse_frontmatter(lines: list[str]) -> OrderedDict[str, str]:
     """
     Parse YAML frontmatter from markdown lines into an ordered dict.
 
+    An indented key belongs to the one above it, so it never replaces one already read.
+
     Args:
         lines: List of markdown lines
 
@@ -37,6 +39,9 @@ def parse_frontmatter(lines: list[str]) -> OrderedDict[str, str]:
         if ":" not in stripped:
             continue
         key, value = stripped.split(":", 1)
-        data[key.strip()] = value.strip()
+        key = key.strip()
+        if line[0].isspace() and key in data:
+            continue
+        data[key] = value.strip()
 
     return data

@@ -392,3 +392,15 @@ def test_cmd_session_undo_aborts_when_a_break_appears_after_display(
     connection.close()
     assert remaining_sessions == [(100,), (101,), (102,)]
     assert remaining_interruptions == [(100,)]
+
+
+def test_a_day_that_cannot_be_kept_for_the_next_sync_is_no_failure(
+    monkeypatch, caplog
+) -> None:
+    def full_disk(_store: JsonLastSyncStore, _day: object) -> None:
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(JsonLastSyncStore, "rewind", full_disk)
+    start = session_cmd.datetime.datetime(2025, 12, 27, 13, 0)
+    session_cmd._sync_again({"start": start})
+    assert "2025-12-27 may stay as it was" in caplog.text

@@ -18,6 +18,10 @@ class TestParseFrontmatter:
         assert result["stretch"] == "false"
         assert result["sleep"] == "7h30m"
 
+    def test_a_nested_key_never_replaces_the_notes_own(self):
+        lines = ["---", "sleep: 6h30m", "goals:", "  sleep: 8h", "---"]
+        assert parse_frontmatter(lines) == {"sleep": "6h30m", "goals": ""}
+
     def test_missing_frontmatter(self):
         lines = ["# No frontmatter", "", "Some content"]
         result = parse_frontmatter(lines)

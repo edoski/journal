@@ -205,6 +205,24 @@ def test_rewind_only_goes_back() -> None:
     assert store.load() == date(2026, 12, 20)
 
 
+def test_an_undo_during_the_run_is_taken_in_by_the_next(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    JsonLastSyncStore().save(FRIDAY)
+    undone = date(2026, 12, 22)
+    (run.journal / f"{undone}.md").touch()
+    monkeypatch.setattr(
+        wiring, "run_yearly_sync", lambda **_: JsonLastSyncStore().rewind(undone)
+    )
+    assert run.all() == 0
+    assert JsonLastSyncStore().load() == undone
+
+    monkeypatch.setattr(wiring, "run_yearly_sync", lambda **_: None)
+    assert run.all() == 0
+    assert run.synced[0] == "2026-12-22"
+    assert JsonLastSyncStore().load() == FRIDAY
+
+
 def test_stops_when_today_cannot_be_synced(run: Run) -> None:
     run.broken = {FRIDAY}
     assert run.all() == 1

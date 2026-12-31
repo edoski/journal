@@ -53,6 +53,7 @@ class DailyRun:
     day: datetime.date
     written: tuple[datetime.date, ...]
     failed: bool
+    caught_up_from: datetime.date | None
     status_source: ICloudDailyStatusSource
 
     @property
@@ -98,9 +99,8 @@ def run_daily_sync() -> DailyRun:
     )
 
     phone_days = set(status_source.target_days(day))
-    catch_up = _days_to_catch_up(
-        day, JsonLastSyncStore().load(), session_source.first_session_day()
-    )
+    last_sync = JsonLastSyncStore().load()
+    catch_up = _days_to_catch_up(day, last_sync, session_source.first_session_day())
     written: list[datetime.date] = []
     failed = False
     for run_day in sorted(phone_days | catch_up | {day}):
@@ -122,7 +122,11 @@ def run_daily_sync() -> DailyRun:
             continue
         written.append(run_day)
     return DailyRun(
-        day=day, written=tuple(written), failed=failed, status_source=status_source
+        day=day,
+        written=tuple(written),
+        failed=failed,
+        caught_up_from=last_sync,
+        status_source=status_source,
     )
 
 
@@ -170,7 +174,7 @@ def run_all_sync() -> bool:
     run_yearly_sync(year_arg=None)
     if run.failed or not periods_done:
         return False
-    JsonLastSyncStore().save(run.day)
+    JsonLastSyncStore().advance(run.day, since=run.caught_up_from)
     return True
 
 

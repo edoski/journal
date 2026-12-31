@@ -37,6 +37,11 @@ class JsonLastSyncStore:
     def save(self, day: datetime.date) -> None:
         atomic_write_json(self._path, {"day": day.isoformat()})
 
+    def advance(self, day: datetime.date, *, since: datetime.date | None) -> None:
+        """Move on to the day, unless a rewind meanwhile asked for an earlier one."""
+        if self.load() == since:
+            self.save(day)
+
     def rewind(self, day: datetime.date) -> None:
         """Have the next sync take the day in again."""
         last = self.load()
