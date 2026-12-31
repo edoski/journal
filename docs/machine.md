@@ -69,7 +69,8 @@ and it exits when done; their source is in `macos/LaunchAgents/`:
 - Sync (`com.edo.journal.sync`): when Flow's database, the phone's `JournalSync` folder
   or the bank store changes, and every hour on the hour. macOS reports a database change
   only once the app writing it lets go of the file, so a Flow session reaches the note
-  when Flow is quit, or on the hour while Flow stays open.
+  when Flow is quit, or on the hour while Flow stays open. Yesterday's sessions are
+  taken in too, so a late evening still arrives after midnight.
 - Bank fetch (`com.edo.journal.finance`): 07:30/13:30/19:30, `Umask` 077. Install only
   after the rebuilt app answers
   `/Applications/Journal.app/Contents/MacOS/Journal --finance status`.
@@ -85,7 +86,7 @@ Launchd neither expands `~` nor creates the log folder, so make it first. Instal
 reload:
 
 ```bash
-mkdir -m 700 -p ~/Library/Logs/Journal
+mkdir -p ~/Library/Logs/Journal && chmod 700 ~/Library/Logs/Journal
 for job in sync finance; do
   cp macos/LaunchAgents/com.edo.journal.$job.plist ~/Library/LaunchAgents/
   launchctl bootout gui/$(id -u)/com.edo.journal.$job 2>/dev/null

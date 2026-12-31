@@ -71,6 +71,7 @@ class DailySyncService:
                 file_path,
             )
             return False
+        self.status_source.confirm_written(day)
         if not publication.changed:
             return False
 

@@ -362,6 +362,8 @@ class ICloudDailyStatusSource(DailyStatusSource):
             dict[str, list[TrainingEntryPayload]],
         ] = {}
         self._sleep_by_day: dict[datetime.date, SleepPayload] = {}
+        # Claimed files, each with the days whose notes do not hold it yet.
+        self._unwritten: dict[tuple[str, str], set[datetime.date]] = {}
 
     def target_days(self, anchor_day: datetime.date) -> tuple[datetime.date, ...]:
         """Resolve all Shortcut-targeted days for this run."""
@@ -392,6 +394,7 @@ class ICloudDailyStatusSource(DailyStatusSource):
         self._resolved_days = (anchor_day,)
         self._training_by_day = {}
         self._sleep_by_day = {}
+        self._unwritten = {}
 
     def _ensure_ingested(self, anchor_day: datetime.date) -> None:
         if self._anchor_day is None:
@@ -429,6 +432,7 @@ class ICloudDailyStatusSource(DailyStatusSource):
         for payload, parsed_path in _read_status_files(filename):
             try:
                 entries = _parse_training_payload(payload, source_kind)
+                payload_days: set[datetime.date] = set()
                 for entry in entries:
                     payload_day = self._validate_payload_day(
                         entry.date,
@@ -438,12 +442,16 @@ class ICloudDailyStatusSource(DailyStatusSource):
                     day_payload = self._training_by_day.setdefault(payload_day, {})
                     source_payload = day_payload.setdefault(source_kind, [])
                     source_payload.append(entry)
-                    resolved_days.add(payload_day)
+                    payload_days.add(payload_day)
+                resolved_days.update(payload_days)
             except ValueError as exc:
                 logger.error("%s: %s", filename, exc)
                 _quarantine_status_file(filename, parsed_path)
                 continue
-            _finalize_status_file(filename, parsed_path)
+            if payload_days:
+                self._unwritten[filename, parsed_path] = payload_days
+            else:
+                _finalize_status_file(filename, parsed_path)
 
     def _ingest_sleep_file(
         self,
@@ -466,7 +474,7 @@ class ICloudDailyStatusSource(DailyStatusSource):
                 logger.error("%s: %s", filename, exc)
                 _quarantine_status_file(filename, parsed_path)
                 continue
-            _finalize_status_file(filename, parsed_path)
+            self._unwritten[filename, parsed_path] = {payload_day}
 
     def load_training(self, day: datetime.date) -> TrainingStatus:
         """Return workout/stretch payloads for one day."""
@@ -481,3 +489,11 @@ class ICloudDailyStatusSource(DailyStatusSource):
         """Return the staged sleep payload for one day."""
         self._ensure_ingested(day)
         return self._sleep_by_day.get(day)
+
+    def confirm_written(self, day: datetime.date) -> None:
+        """Delete each claimed file once every day it covers has been written."""
+        for (filename, path), days in list(self._unwritten.items()):
+            days.discard(day)
+            if not days:
+                _finalize_status_file(filename, path)
+                del self._unwritten[filename, path]

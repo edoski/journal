@@ -1,6 +1,6 @@
 # Categories for bank transactions, applied when the notes are synced: editing
 # this file re-categorises past months the next time their notes are synced.
-# The open week, month and year are synced every 15 minutes; an older note is
+# The open week, month and year are synced at least hourly; an older note is
 # re-synced by hand, e.g. `python -m sync.run period monthly --month 2026-10`.
 #
 # First match wins, top to bottom. A pattern matches when it is a

@@ -72,8 +72,11 @@ enum Flow {
     @discardableResult
     static func tell(_ command: String) -> String? {
         var error: NSDictionary?
-        let result = NSAppleScript(source: "tell application \"Flow\" to \(command)")?
-            .executeAndReturnError(&error)
+        let result = NSAppleScript(source: """
+            with timeout of 10 seconds
+                tell application "Flow" to \(command)
+            end timeout
+            """)?.executeAndReturnError(&error)
         return error == nil ? result?.stringValue : nil
     }
 }
@@ -319,24 +322,37 @@ final class PromptController: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private let cancelUndoButton = ActionButton(frame: NSRect(x: 78, y: 14, width: 126, height: 32))
     private let confirmUndoButton = ActionButton(frame: NSRect(x: 216, y: 14, width: 126, height: 32))
     private var flowState: Flow.State?
+    private var isDeleting = false
+    private var openAgain = false
     private let flowQueue = DispatchQueue(label: "com.edo.journal.flow")
     private let journalUndoRunner = JournalUndoRunner()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
         buildPanel()
-        panel.center()
-        panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(field)
-        readFlow()
+        open()
     }
 
     func applicationShouldHandleReopen(
         _ sender: NSApplication,
         hasVisibleWindows flag: Bool
     ) -> Bool {
-        close()
+        if panel.isVisible {
+            close()
+        } else {
+            openAgain = true
+        }
         return false
+    }
+
+    private func open() {
+        field.stringValue = ""
+        timerButton.isEnabled = false
+        skipButton.isEnabled = false
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(field)
+        readFlow()
     }
 
     private func buildMenu() {
@@ -356,6 +372,7 @@ final class PromptController: NSObject, NSApplicationDelegate, NSTextFieldDelega
     private func buildPanel() {
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.level = .floating
         panel.hasShadow = true
         panel.isOpaque = false
@@ -377,9 +394,7 @@ final class PromptController: NSObject, NSApplicationDelegate, NSTextFieldDelega
         titleView.addSubview(field)
 
         add(timerButton, "Pause / Resume", #selector(toggleTimer), to: titleView)
-        timerButton.isEnabled = false
         add(skipButton, "Skip", #selector(skipSession), to: titleView)
-        skipButton.isEnabled = false
         add(undoButton, "Undo…", #selector(showUndoPreview), to: titleView)
 
         field.nextKeyView = timerButton
@@ -450,22 +465,36 @@ final class PromptController: NSObject, NSApplicationDelegate, NSTextFieldDelega
         skipButton.isEnabled = status.state != .pending
     }
 
-    /// The window goes at once, and the choice runs to its end before Journal quits.
-    private func close(then choice: @escaping () -> Void = {}) {
+    /// The window goes at once, and a choice runs to its end before Journal quits,
+    /// or shows the window again when it was asked for meanwhile. A deletion under
+    /// way keeps the window, so a failure is seen.
+    private func close(then choice: (() -> Void)? = nil) {
+        guard !isDeleting else { return }
+        guard let choice else {
+            NSApplication.shared.terminate(nil)
+            return
+        }
         panel.orderOut(nil)
-        flowQueue.async {
+        openAgain = false
+        flowQueue.async { [self] in
             choice()
-            DispatchQueue.main.async {
-                NSApplication.shared.terminate(nil)
+            DispatchQueue.main.async { [self] in
+                if openAgain {
+                    open()
+                } else {
+                    NSApplication.shared.terminate(nil)
+                }
             }
         }
     }
 
     @objc private func confirmTitle() {
         let title = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        close {
-            if !title.isEmpty { Flow.setTitle(title) }
+        guard !title.isEmpty else {
+            close()
+            return
         }
+        close { Flow.setTitle(title) }
     }
 
     @objc private func toggleTimer() {
@@ -507,12 +536,14 @@ final class PromptController: NSObject, NSApplicationDelegate, NSTextFieldDelega
     }
 
     @objc private func confirmUndo() {
+        isDeleting = true
         cancelUndoButton.isEnabled = false
         confirmUndoButton.isEnabled = false
         undoTextView.string = "Undoing…"
 
         journalUndoRunner.confirm { [weak self] result in
             guard let self else { return }
+            self.isDeleting = false
             if result.status == 0 {
                 self.close()
             } else {

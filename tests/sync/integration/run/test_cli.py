@@ -317,10 +317,13 @@ def test_run_daily_sync_non_today_days_first_then_today(
     assert [day for day, _sessions in synced_days] == expected_days
 
 
-def test_run_daily_sync_today_only_when_no_backfill_targets(
+@pytest.mark.parametrize("late_evening", [False, True])
+def test_run_daily_sync_takes_in_yesterday_when_it_has_sessions(
     monkeypatch: pytest.MonkeyPatch,
+    late_evening: bool,
 ) -> None:
     anchor_day = date.today()
+    yesterday = anchor_day - timedelta(days=1)
     loaded_session_days: list[date] = []
     resolved_schedule_days: list[date] = []
     synced_days: list[date] = []
@@ -333,6 +336,8 @@ def test_run_daily_sync_today_only_when_no_backfill_targets(
         ) -> list[dict[str, str]]:
             loaded_session_days.append(day)
             assert day_schedule == _default_schedule()
+            if late_evening and day == yesterday:
+                return [{"source_day": day.isoformat()}]
             return []
 
     class _FakeStatusSource:
@@ -368,9 +373,9 @@ def test_run_daily_sync_today_only_when_no_backfill_targets(
     )
     wiring.run_daily_sync()
 
-    assert loaded_session_days == [anchor_day]
-    assert resolved_schedule_days == [anchor_day]
-    assert synced_days == [anchor_day]
+    assert loaded_session_days == [yesterday, anchor_day]
+    assert resolved_schedule_days == [yesterday, anchor_day]
+    assert synced_days == ([yesterday] if late_evening else []) + [anchor_day]
 
 
 def test_monthly_sync_default_anchors_window_to_today(

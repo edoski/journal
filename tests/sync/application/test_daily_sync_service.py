@@ -13,6 +13,9 @@ from sync.contracts.status import TrainingStatus
 
 
 class _StubStatusSource:
+    def __init__(self) -> None:
+        self.written: list[datetime.date] = []
+
     def target_days(self, anchor_day: datetime.date) -> tuple[datetime.date, ...]:
         return (anchor_day,)
 
@@ -21,6 +24,9 @@ class _StubStatusSource:
 
     def load_sleep(self, _day: datetime.date):
         return None
+
+    def confirm_written(self, day: datetime.date) -> None:
+        self.written.append(day)
 
 
 class _ConflictNoteStore(MarkdownNoteStore):
@@ -149,6 +155,7 @@ def test_sync_day_skips_write_when_note_changes_before_write(
         monkeypatch,
         tmp_path,
         note_store=_ConflictNoteStore(),
+        status_source=(status_source := _StubStatusSource()),
     )
 
     caplog.set_level(logging.WARNING)
@@ -166,6 +173,12 @@ def test_sync_day_skips_write_when_note_changes_before_write(
     assert any("skipped write" in rec.getMessage() for rec in caplog.records)
     content = Path(journal_dir, f"{day:%Y-%m-%d}.md").read_text(encoding="utf-8")
     assert "<!-- external-change -->" in content
+    assert status_source.written == []
+
+    # Nothing in the way this time; a run that changes nothing confirms as well.
+    assert service.sync_day(day, [_session_for_day(day)]) is True
+    assert service.sync_day(day, [_session_for_day(day)]) is False
+    assert status_source.written == [day, day]
 
 
 def test_sync_day_preserves_recap_section_below_metrics(monkeypatch, tmp_path):

@@ -635,6 +635,36 @@ def test_get_sessions_for_day_leaves_latest_open_row_unrepaired(
     conn.close()
 
 
+def test_session_left_open_ends_with_its_day() -> None:
+    day = datetime.date(2025, 12, 27)
+    conn, db_uri = _make_flow_conn()
+    _insert_session(
+        conn,
+        pk=1,
+        start=datetime.datetime(2025, 12, 27, 23, 0),
+        duration=60,
+        phase="flow",
+        title="Study",
+        completed_at=None,
+    )
+
+    def end_at(now: datetime.datetime) -> datetime.datetime:
+        source = FlowStudySessionSource(
+            repository=FlowSessionRepository(
+                connection_factory=lambda _readonly: sqlite3.connect(db_uri, uri=True)
+            ),
+            break_defaults={"shortBreak": 30, "longBreak": 60},
+            clock=lambda: now,
+        )
+        return source.load_sessions(day, _default_schedule())[0]["end"]
+
+    half_past = datetime.datetime(2025, 12, 27, 23, 30)
+    assert end_at(half_past) == half_past
+    midnight = datetime.datetime(2025, 12, 28)
+    assert end_at(datetime.datetime(2025, 12, 28, 9, 0)) == midnight
+    conn.close()
+
+
 def test_get_sessions_for_day_does_not_repair_from_next_day_row(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

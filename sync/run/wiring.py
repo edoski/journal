@@ -53,12 +53,15 @@ def run_daily_sync() -> None:
     )
 
     target_days = status_source.target_days(day)
-    run_days = sorted(d for d in target_days if d != day)
-    run_days.append(day)
+    # A session can reach us after its day has ended: Flow's database reports a
+    # change only once Flow is quit, and the Mac may have slept through midnight.
+    yesterday = day - datetime.timedelta(days=1)
 
-    for run_day in run_days:
+    for run_day in sorted({*target_days, yesterday, day}):
         day_schedule = schedule_source.resolve_day(run_day)
         sessions = session_source.load_sessions(run_day, day_schedule)
+        if run_day == yesterday and not sessions and yesterday not in target_days:
+            continue
         service.sync_day(run_day, sessions)
 
 

@@ -61,6 +61,8 @@ Example array:
 - Missing file: ignored.
 - Stable iCloud files are first moved into local pending cache, then parsed from
   there.
+- A pending file is deleted only once the notes of every day it covers are written,
+  so a sync that fails takes it in again on a later run.
 - Transient iCloud claim/read errors: source is skipped for this run and retried
   on a later run.
 - Invalid JSON: claimed file is archived under the local status invalid cache,
