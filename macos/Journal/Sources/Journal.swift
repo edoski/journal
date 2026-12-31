@@ -36,8 +36,8 @@ struct CommandResult {
     let output: String
 }
 
-/// The Flow timer app, asked over AppleScript. Telling a closed app something opens
-/// it, so only a command the owner gave reaches a closed Flow; reading never does.
+/// The Flow timer app, asked over AppleScript. Only a command the owner gave opens a
+/// closed Flow; reading never does.
 enum Flow {
     enum State: String, Decodable {
         case pending, running, paused
@@ -53,11 +53,7 @@ enum Flow {
     /// What the timer is doing; a closed Flow has nothing started. Nil when Flow
     /// does not answer.
     static func status() -> Status? {
-        guard !NSRunningApplication.runningApplications(
-            withBundleIdentifier: bundleIdentifier
-        ).isEmpty else {
-            return Status(state: .pending, title: "")
-        }
+        guard running != nil else { return Status(state: .pending, title: "") }
         guard let json = tell("timerStatusJSON") else { return nil }
         return try? JSONDecoder().decode(Status.self, from: Data(json.utf8))
     }
@@ -66,11 +62,39 @@ enum Flow {
         let escaped = title
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
-        tell("setTitle to \"\(escaped)\"")
+        command("setTitle to \"\(escaped)\"")
+    }
+
+    /// A Flow still starting takes a command and then forgets it, so a closed one is
+    /// opened first and told once it has finished launching. Not for the main thread.
+    static func command(_ command: String) {
+        if running == nil { open() }
+        let deadline = Date(timeIntervalSinceNow: 10)
+        while running?.isFinishedLaunching != true, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        tell(command)
+    }
+
+    private static var running: NSRunningApplication? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).first
+    }
+
+    private static func open() {
+        guard let url = NSWorkspace.shared.urlForApplication(
+            withBundleIdentifier: bundleIdentifier
+        ) else { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        let opened = DispatchSemaphore(value: 0)
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in
+            opened.signal()
+        }
+        _ = opened.wait(timeout: .now() + 10)
     }
 
     @discardableResult
-    static func tell(_ command: String) -> String? {
+    private static func tell(_ command: String) -> String? {
         var error: NSDictionary?
         let result = NSAppleScript(source: """
             with timeout of 10 seconds
@@ -499,11 +523,11 @@ final class PromptController: NSObject, NSApplicationDelegate, NSTextFieldDelega
 
     @objc private func toggleTimer() {
         guard let flowState else { return }
-        close { Flow.tell(flowState == .running ? "stop" : "start") }
+        close { Flow.command(flowState == .running ? "stop" : "start") }
     }
 
     @objc private func skipSession() {
-        close { Flow.tell("skip") }
+        close { Flow.command("skip") }
     }
 
     @objc private func showUndoPreview() {
