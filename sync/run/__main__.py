@@ -34,14 +34,6 @@ def _dispatch(args: argparse.Namespace) -> int:
             )
         return 0
     if args.domain == "session":
-        if args.session_command == "skip":
-            from sync.study.flow_automation import run_session_skip
-
-            return run_session_skip(args.state)
-        if args.session_command == "remind":
-            from sync.study.flow_automation import run_session_remind
-
-            return run_session_remind(args.state)
         from sync.run.commands.session import cmd_session_rename, cmd_session_undo
 
         if args.session_command == "rename":

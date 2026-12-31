@@ -58,24 +58,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Emit a machine-readable preview",
     )
 
-    session_skip = session_sub.add_parser(
-        "skip", help="Execute or manage skip automation"
-    )
-    session_skip.add_argument(
-        "--state",
-        choices=["toggle", "status"],
-        help="Manage launchd skip automation state",
-    )
-
-    session_remind = session_sub.add_parser(
-        "remind", help="Execute or manage resume reminder automation"
-    )
-    session_remind.add_argument(
-        "--state",
-        choices=["toggle", "status"],
-        help="Manage launchd remind automation state",
-    )
-
     grades = domain.add_parser("grades", help="Run grades note operations")
     grades_sub = grades.add_subparsers(dest="grades_command", required=True)
 

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Journal sync: runs when something it reads has changed, and every hour on the
+  hour (midnight makes the new day's note; the rest pick up edits made by hand).
+  macOS reports a change to a database only once the app writing it lets go of the
+  file, so a Flow session arrives when Flow is quit, or on the hour while it stays
+  open. Flow's -wal file is watched for a Flow that did not quit cleanly; its -shm
+  file is not, because the sync's own reads touch it. The bank store changes on
+  each fetch (com.edo.journal.finance).
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.edo.journal.sync</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Applications/Journal.app/Contents/MacOS/Journal</string>
+        <string>--run</string>
+        <string>period</string>
+        <string>all</string>
+    </array>
+    <key>WatchPaths</key>
+    <array>
+        <string>/Users/edo/Library/Containers/design.yugen.Flow/Data/Library/Application Support/Flow/CoreData.sqlite</string>
+        <string>/Users/edo/Library/Containers/design.yugen.Flow/Data/Library/Application Support/Flow/CoreData.sqlite-wal</string>
+        <string>/Users/edo/Library/Mobile Documents/iCloud~is~workflow~my~workflows/Documents/JournalSync</string>
+        <string>/Users/edo/Library/Application Support/Journal/finance/finance.sqlite3</string>
+    </array>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>StandardErrorPath</key>
+    <string>/Users/edo/Library/Logs/Journal/sync.err</string>
+    <key>StandardOutPath</key>
+    <string>/Users/edo/Library/Logs/Journal/sync.out</string>
+</dict>
+</plist>

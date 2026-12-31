@@ -30,15 +30,15 @@ Operational guidance:
   bundled `python -m sync.run`.
 - Use shell profile exports only for terminal convenience; do not rely on them for launchd jobs.
 - Keep env var names explicit; use clean breaks when storage semantics change.
-- `sync.run session skip` is session-first: it no-ops unless Flow is currently in `Flow` phase and the latest Flow DB row is an open flow session.
-- `sync.run session remind` is session-first: it no-ops unless Flow is currently in `Flow` phase and the latest Flow DB row is an open flow session.
 - Logging is stderr-only; no app-level log file sink is used.
-- Launchd writes logs to `/tmp`, except the bank fetch's (below), and the application does not truncate them.
+- Launchd writes logs to `~/Library/Logs/Journal/`, and the application does not truncate them.
 
 Repository relocation:
 
 - Recreate `.venv` in the new root and re-run `python -m learning.install` (MCP server entries and skill links).
 - Build and install the native bundle with `macos/Journal/build.sh --install`.
+  It needs a valid Apple Development certificate (they last a year; Xcode > Settings >
+  Accounts > Manage Certificates): macOS ties the app's permissions to that signature.
 - LaunchAgents keep using `/Applications/Journal.app`; source edits alone do not
   update their bundled Python code.
 
@@ -50,7 +50,6 @@ Repository relocation:
 - learning global preferences: `~/Library/Application Support/Learning/preferences.json`
 - learning last-read courses: `~/Library/Application Support/Learning/last-read/<sha256 of the course folder, 16>.<revision>.json`
   (the newest revision each course was read at, so the other courses' plan keeps its room while its record can't be read)
-- flow reminder state: `~/Library/Application Support/Journal/state/flow_reminder_state.json`
 - shortcut pending state: `~/Library/Application Support/Journal/state/daily/status/pending/`
 - shortcut invalid diagnostics: `~/Library/Application Support/Journal/state/daily/status/invalid/` (30-day retention)
 - training state: `~/Library/Application Support/Journal/state/daily/training/YYYY-MM-DD.json` (14-day retention)
@@ -62,30 +61,34 @@ Repository relocation:
   - `categories.toml` (category rules, starter copy written by setup/connect)
   - `fetch.lock`
 
-## LaunchAgents
+## What runs, and when
 
-- Journal sync: `~/Library/LaunchAgents/com.edo.journal.sync.plist`
-- Skip automation: `~/Library/LaunchAgents/com.edo.journal.skip.plist`
-- Remind automation: `~/Library/LaunchAgents/com.edo.journal.remind.plist`
-- Bank fetch: `~/Library/LaunchAgents/com.edo.journal.finance.plist` (source in
-  `macos/LaunchAgents/`, 07:30/13:30/19:30, `Umask` 077, logs in
-  `/Users/edo/Library/Logs/Journal/finance.{out,err}`: launchd neither expands `~`
-  nor creates the folder, so `mkdir -m 700 -p ~/Library/Logs/Journal` comes first;
-  the period sync picks the data up on its own schedule). Install only after the
-  rebuilt app answers `/Applications/Journal.app/Contents/MacOS/Journal --finance status`.
+Nothing of Journal's stays running. Two LaunchAgents start the app's bundled Python
+and it exits when done; their source is in `macos/LaunchAgents/`:
 
-Reload:
+- Sync (`com.edo.journal.sync`): when Flow's database, the phone's `JournalSync` folder
+  or the bank store changes, and every hour on the hour. macOS reports a database change
+  only once the app writing it lets go of the file, so a Flow session reaches the note
+  when Flow is quit, or on the hour while Flow stays open.
+- Bank fetch (`com.edo.journal.finance`): 07:30/13:30/19:30, `Umask` 077. Install only
+  after the rebuilt app answers
+  `/Applications/Journal.app/Contents/MacOS/Journal --finance status`.
+
+Flow need not be open: the sync reads its database from disk. Only a command given in
+the session window opens it.
+
+The session window (title, start/pause/resume, skip, undo) is Journal.app itself.
+AeroSpace opens it with `open /Applications/Journal.app` on cmd-ctrl-alt-shift-h; it
+quits once closed.
+
+Launchd neither expands `~` nor creates the log folder, so make it first. Install or
+reload:
 
 ```bash
-launchctl unload ~/Library/LaunchAgents/com.edo.journal.sync.plist
-launchctl load ~/Library/LaunchAgents/com.edo.journal.sync.plist
-
-launchctl unload ~/Library/LaunchAgents/com.edo.journal.skip.plist
-launchctl load ~/Library/LaunchAgents/com.edo.journal.skip.plist
-
-launchctl unload ~/Library/LaunchAgents/com.edo.journal.remind.plist
-launchctl load ~/Library/LaunchAgents/com.edo.journal.remind.plist
-
-launchctl unload ~/Library/LaunchAgents/com.edo.journal.finance.plist
-launchctl load ~/Library/LaunchAgents/com.edo.journal.finance.plist
+mkdir -m 700 -p ~/Library/Logs/Journal
+for job in sync finance; do
+  cp macos/LaunchAgents/com.edo.journal.$job.plist ~/Library/LaunchAgents/
+  launchctl bootout gui/$(id -u)/com.edo.journal.$job 2>/dev/null
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.edo.journal.$job.plist
+done
 ```

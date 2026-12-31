@@ -43,7 +43,7 @@ and internal Python helpers do not need compatibility aliases.
   (design: [docs/architecture.md](docs/architecture.md#finance))
 - grades: [docs/grades.md](docs/grades.md)
 - logging: [docs/logging.md](docs/logging.md)
-- a path, an env variable, stored data, a LaunchAgent, the macOS app or `session skip`/`remind`:
+- a path, an env variable, stored data, a LaunchAgent or the macOS app:
   [docs/machine.md](docs/machine.md)
 - the phone's shortcuts: [docs/shortcut_status_contracts.md](docs/shortcut_status_contracts.md)
 
@@ -134,8 +134,6 @@ python tools/regenerate_baselines.py --only weekly_metrics.txt --only yearly_met
 ```bash
 python3 -m sync.run session rename "Title" [--confirm]
 python3 -m sync.run session undo [--confirm]
-python3 -m sync.run session skip [--state toggle|status]
-python3 -m sync.run session remind [--state toggle|status]
 ```
 
 ## Quality Gate

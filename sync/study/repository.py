@@ -400,26 +400,3 @@ class FlowSessionRepository:
             breaks=breaks,
             deleted_interruptions=deleted_interruptions,
         )
-
-    def latest_open_flow_started_at(self) -> float | None:
-        """Return the latest row's start marker only when it is an open focus."""
-        with self._connection(True) as connection:
-            cursor = connection.cursor()
-            cursor.execute(
-                """
-                SELECT ZPHASE, ZCOMPLETEDAT, ZSTARTEDAT
-                FROM ZSESSION
-                ORDER BY ZSTARTEDAT DESC
-                LIMIT 1
-                """
-            )
-            row = cursor.fetchone()
-        if not row:
-            return None
-        phase, completed_at, started_at = row
-        if phase != "flow" or completed_at is not None or started_at is None:
-            return None
-        try:
-            return float(started_at)
-        except (TypeError, ValueError):
-            return None
