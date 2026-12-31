@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import json
 
 from sync.adapters.icloud_status import ICloudDailyStatusSource
 from sync.contracts.status import TrainingStatus
@@ -75,6 +76,10 @@ def test_target_days_stages_payload_dates_and_anchor(monkeypatch):
         "stretching_status.json",
         "sleep_status.json",
     ]
+    assert finalized == []
+    adapter.confirm_written(anchor_day)
+    assert finalized == []
+    adapter.confirm_written(datetime.date(2026, 2, 12))
     assert finalized == [
         ("workout_status.json", "/tmp/w"),
         ("sleep_status.json", "/tmp/s"),
@@ -164,4 +169,47 @@ def test_target_days_is_idempotent_per_anchor_day(monkeypatch):
         "stretching_status.json",
         "sleep_status.json",
     ]
-    assert finalized == [("workout_status.json", "/tmp/w")]
+    assert finalized == []
+
+
+def test_payload_outlives_a_sync_that_fails_before_the_note(monkeypatch, tmp_path):
+    inbox = tmp_path / "inbox"
+    pending = tmp_path / "pending"
+    inbox.mkdir()
+    module = "sync.adapters.icloud_status."
+    monkeypatch.setattr(module + "ICLOUD_JOURNALSYNC_DIR", str(inbox))
+    monkeypatch.setattr(module + "STATUS_STAGING_DIR", str(pending))
+    monkeypatch.setattr(module + "STATUS_INVALID_DIR", str(tmp_path / "invalid"))
+    day = datetime.date(2026, 2, 13)
+    entries = [{"date": "2026-02-12"}, {"date": "2026-02-13"}]
+    (inbox / "workout_status.json").write_text(json.dumps(entries))
+
+    ICloudDailyStatusSource().target_days(day)  # this run writes no note
+    assert len(list(pending.iterdir())) == 1
+
+    retry = ICloudDailyStatusSource()
+    retry.target_days(day)
+    assert retry.load_training(day).workout_done is True
+    retry.confirm_written(datetime.date(2026, 2, 12))
+    assert len(list(pending.iterdir())) == 1
+    retry.confirm_written(day)
+    assert list(pending.iterdir()) == []
+
+
+def test_valid_entries_before_an_invalid_one_still_reach_their_day(
+    monkeypatch, tmp_path
+):
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    module = "sync.adapters.icloud_status."
+    monkeypatch.setattr(module + "ICLOUD_JOURNALSYNC_DIR", str(inbox))
+    monkeypatch.setattr(module + "STATUS_STAGING_DIR", str(tmp_path / "pending"))
+    monkeypatch.setattr(module + "STATUS_INVALID_DIR", str(tmp_path / "invalid"))
+    entries = [{"date": "2026-02-10"}, {"date": "2026-02-14"}]
+    (inbox / "workout_status.json").write_text(json.dumps(entries))
+
+    adapter = ICloudDailyStatusSource()
+    day = datetime.date(2026, 2, 13)
+    assert adapter.target_days(day) == (datetime.date(2026, 2, 10), day)
+    assert adapter.load_training(datetime.date(2026, 2, 10)).workout_done is True
+    assert len(list((tmp_path / "invalid").iterdir())) == 1

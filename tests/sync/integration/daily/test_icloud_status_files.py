@@ -48,6 +48,7 @@ def test_adapter_reprocesses_existing_pending_without_primary(monkeypatch, tmp_p
 
     assert adapter.target_days(day) == (day,)
     assert adapter.load_training(day).workout_entries[0].duration == 30
+    adapter.confirm_written(day)
     assert not pending_path.exists()
 
 
@@ -109,6 +110,7 @@ def test_adapter_copies_when_icloud_replace_deadlocks(monkeypatch, tmp_path):
 
     assert adapter.target_days(day) == (day,)
     assert adapter.load_training(day).workout_done
+    adapter.confirm_written(day)
     assert not path.exists()
     assert not list((tmp_path / "cache").glob("*.pending"))
 
@@ -188,5 +190,6 @@ def test_sleep_status_file_is_claimed_and_loaded(monkeypatch, tmp_path):
 
     assert sleep is not None
     assert sleep.sleep_min == 455
+    adapter.confirm_written(day)
     assert not path.exists()
     assert not list((tmp_path / "cache").glob("*.pending"))

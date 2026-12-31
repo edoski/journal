@@ -22,3 +22,7 @@ class DailyStatusSource(Protocol):
     def load_sleep(self, day: datetime.date) -> SleepPayload | None:
         """Load sleep payload for a day if available."""
         ...
+
+    def confirm_written(self, day: datetime.date) -> None:
+        """Every note that needs the day's payloads has them: stop keeping them."""
+        ...

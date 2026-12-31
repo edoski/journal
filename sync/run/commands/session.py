@@ -11,7 +11,9 @@ from collections.abc import Callable
 from typing import TypedDict
 
 from sync.adapters.flow_sessions import FlowStudySessionSource
+from sync.adapters.json_last_sync import JsonLastSyncStore
 from sync.adapters.markdown_schedule import MarkdownScheduleSource
+from sync.application.daily_sync_service import TRAINING_KEEP_DAYS
 from sync.contracts.study import StudySessionRecord
 from sync.log import get_logger
 from sync.ports.schedule import ScheduleSource
@@ -97,12 +99,12 @@ def _load_recent_focus_sessions(
     schedule_source: ScheduleSource,
     *,
     limit: int,
-    lookback_days: int = 14,
 ) -> list[CliSession]:
+    """Focus sessions of the days the next sync can still take in again."""
     sessions: list[CliSession] = []
     today = date.today()
 
-    for delta_days in range(lookback_days + 1):
+    for delta_days in range(TRAINING_KEEP_DAYS):
         day = today - timedelta(days=delta_days)
         try:
             day_schedule = schedule_source.resolve_day(day)
@@ -157,6 +159,17 @@ def _undo_preview_payload(
     }
 
 
+def _sync_again(session: CliSession) -> None:
+    """The session's note may be older than the days the next sync looks at."""
+    if session["start"] is None:
+        return
+    try:
+        JsonLastSyncStore().rewind(session["start"].date())
+    except OSError:
+        # Flow has already changed: a failure reported here would invite a second go.
+        logger.exception("The note of %s may stay as it was", session["start"].date())
+
+
 def cmd_session_rename(
     args: argparse.Namespace,
     *,
@@ -196,6 +209,7 @@ def cmd_session_rename(
     except Exception as exc:
         print(f"Error: could not open database: {exc}")
         return 1
+    _sync_again(focus)
     print(f'\nUpdated session title to "{args.title}"')
     return 0
 
@@ -268,6 +282,7 @@ def cmd_session_undo(
     except Exception as exc:
         print(f"Error: could not open database: {exc}")
         return 1
+    _sync_again(focus)
     total_interruptions = undo_result.deleted_interruptions
     print(f"Deleted session(s). Interruptions deleted: {total_interruptions}")
     return 0

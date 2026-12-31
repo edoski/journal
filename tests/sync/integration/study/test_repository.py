@@ -262,3 +262,23 @@ def test_load_day_aggregates_interruptions_in_batches(
     }
     interruption_queries = [query for query in statements if "ZINTERRUPTION" in query]
     assert len(interruption_queries) <= 2
+
+
+def test_first_session_day_is_where_flows_history_begins(tmp_path: Path) -> None:
+    db_path = tmp_path / "flow.sqlite"
+    connection = sqlite3.connect(db_path)
+    connection.execute("CREATE TABLE ZSESSION (ZSTARTEDAT REAL)")
+    connection.commit()
+    repository = FlowSessionRepository(
+        connection_factory=lambda _readonly: sqlite3.connect(db_path)
+    )
+    assert repository.first_session_day() is None
+
+    for day in (9, 7, 8):
+        started = datetime.datetime(2026, 8, day, 23, 30)
+        connection.execute(
+            "INSERT INTO ZSESSION VALUES (?)", (datetime_to_core_data(started),)
+        )
+    connection.commit()
+    connection.close()
+    assert repository.first_session_day() == datetime.date(2026, 8, 7)

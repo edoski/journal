@@ -119,7 +119,12 @@ def _fetch_sessions_for_day(
             continue
 
         completed_dt = core_data_to_datetime(completed_at) if completed_at else None
-        end_dt = completed_dt or max(now, start_dt)
+        open_end = now
+        if day < now.date():
+            # Its day is over: a session never closed took no more than was planned.
+            planned = datetime.timedelta(minutes=float(duration_planned or 0))
+            open_end = min(now, start_dt + planned)
+        end_dt = completed_dt or max(open_end, start_dt)
         actual_duration_min = max(0.0, (end_dt - start_dt).total_seconds() / 60)
         sessions.append(
             {
@@ -401,25 +406,9 @@ class FlowSessionRepository:
             deleted_interruptions=deleted_interruptions,
         )
 
-    def latest_open_flow_started_at(self) -> float | None:
-        """Return the latest row's start marker only when it is an open focus."""
+    def first_session_day(self) -> datetime.date | None:
+        """Return the day Flow's history begins, or None when it is empty."""
         with self._connection(True) as connection:
-            cursor = connection.cursor()
-            cursor.execute(
-                """
-                SELECT ZPHASE, ZCOMPLETEDAT, ZSTARTEDAT
-                FROM ZSESSION
-                ORDER BY ZSTARTEDAT DESC
-                LIMIT 1
-                """
-            )
-            row = cursor.fetchone()
-        if not row:
-            return None
-        phase, completed_at, started_at = row
-        if phase != "flow" or completed_at is not None or started_at is None:
-            return None
-        try:
-            return float(started_at)
-        except (TypeError, ValueError):
-            return None
+            row = connection.execute("SELECT min(ZSTARTEDAT) FROM ZSESSION").fetchone()
+        started = core_data_to_datetime(row[0]) if row and row[0] is not None else None
+        return started.date() if started else None

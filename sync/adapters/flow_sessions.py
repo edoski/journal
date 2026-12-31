@@ -46,6 +46,9 @@ class FlowStudySessionSource(StudySessionSource):
             day=day,
             day_schedule=day_schedule,
             interruption_totals=loaded.interruption_totals,
-            now=now,
             break_defaults=self._break_defaults,
         )
+
+    def first_session_day(self) -> datetime.date | None:
+        """Return the day Flow's history begins, or None when it is empty."""
+        return self._repository.first_session_day()

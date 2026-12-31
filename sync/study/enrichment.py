@@ -148,7 +148,6 @@ def enrich_sessions(
     day: datetime.date,
     day_schedule: DayScheduleProfile,
     interruption_totals: Mapping[int, tuple[int, float]],
-    now: datetime.datetime,
     break_defaults: dict[str, int | None],
 ) -> list[StudySessionRecord]:
     """Apply interruption, break, lunch, and overrun enrichment to raw sessions."""
@@ -164,13 +163,9 @@ def enrich_sessions(
 
     break_sessions = dedupe_sessions(break_sessions)
     for break_session in break_sessions:
-        completed_dt = (
-            break_session["completed_at"] if break_session.get("completed_at") else None
-        )
-        end_dt = completed_dt or max(now, break_session["start"])
         break_session["actual_duration"] = max(
             0,
-            (end_dt - break_session["start"]).total_seconds() / 60,
+            (break_session["end"] - break_session["start"]).total_seconds() / 60,
         )
         break_session["planned_duration"] = (
             break_session.get("planned_duration") or break_session.get("duration") or 0

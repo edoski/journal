@@ -16,6 +16,9 @@ from sync.ports.status import DailyStatusSource
 
 logger = get_logger(__name__)
 
+# A day synced after its training state is gone would lose its training table.
+TRAINING_KEEP_DAYS = 14
+
 
 class DailySyncService:
     """Synchronize a single daily note using only port dependencies."""
@@ -44,10 +47,14 @@ class DailySyncService:
         day: datetime.date,
         sessions: list[StudySessionRecord],
     ) -> bool | None:
-        """Synchronize the daily note for a specific date."""
+        """Synchronize one day's note.
+
+        True when it changed, False when it already held everything, None when it
+        could not be written this time.
+        """
         today_str = day.isoformat()
         file_path = os.path.join(self.journal_dir, f"{today_str}.md")
-        self.training_state_store.prune(keep_days=14)
+        self.training_state_store.prune(keep_days=TRAINING_KEEP_DAYS)
 
         base_lines = self.note_store.read_or_create(file_path, self.template_path)
         if not base_lines:
@@ -70,7 +77,7 @@ class DailySyncService:
                 "Detected concurrent update while syncing %s; skipped write.",
                 file_path,
             )
-            return False
+            return None
         if not publication.changed:
             return False
 

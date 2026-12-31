@@ -19,11 +19,7 @@ CLI overrides are available on `sync.run`:
 
 ## Log Growth Control
 
-- Logs are written by launchd to:
-  - `/tmp/com.edo.journal.out`
-  - `/tmp/com.edo.journal.err`
-  - `/tmp/com.edo.skip.log`
-  - `/tmp/com.edo.remind.log`
+- Launchd writes logs to `~/Library/Logs/Journal/`: `sync.{out,err}` and `finance.{out,err}`.
 - The application does not rotate or truncate these files.
 
 ## Logger Names

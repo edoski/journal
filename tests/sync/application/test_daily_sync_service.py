@@ -22,6 +22,9 @@ class _StubStatusSource:
     def load_sleep(self, _day: datetime.date):
         return None
 
+    def confirm_written(self, _day: datetime.date) -> None:
+        return None
+
 
 class _ConflictNoteStore(MarkdownNoteStore):
     def __init__(self) -> None:
@@ -162,10 +165,11 @@ def test_sync_day_skips_write_when_note_changes_before_write(
         journal_logger.removeHandler(caplog.handler)
         journal_logger.setLevel(prior_level)
 
-    assert changed is False
+    assert changed is None
     assert any("skipped write" in rec.getMessage() for rec in caplog.records)
     content = Path(journal_dir, f"{day:%Y-%m-%d}.md").read_text(encoding="utf-8")
     assert "<!-- external-change -->" in content
+    assert service.sync_day(day, [_session_for_day(day)]) is True
 
 
 def test_sync_day_preserves_recap_section_below_metrics(monkeypatch, tmp_path):
@@ -203,3 +207,32 @@ def test_sync_day_preserves_recap_section_below_metrics(monkeypatch, tmp_path):
     assert content.endswith("## Recap\n---\n" + recap_text + "\n")
     assert content.index("### **SLEEP**") < content.index("## Recap")
     assert service.sync_day(day, [_session_for_day(day), extra]) is False
+
+
+def test_sync_day_keeps_every_frontmatter_line_it_does_not_own(monkeypatch, tmp_path):
+    day = datetime.date(2025, 1, 15)
+    own = [
+        "# my own properties",
+        "mood: calm: mostly",
+        "tags:",
+        "  - trip",
+        "  - study: abroad",
+        "summary: >",
+        "  two",
+        "",
+        "  paragraphs",
+    ]
+    template = "\n".join(
+        ["---", *own[:2], "workout: true", *own[2:], "study: 0h00m", "---", ""]
+    )
+    service, journal_dir = _build_service(monkeypatch, tmp_path, template_text=template)
+    service.sync_day(day, [_session_for_day(day)])
+
+    lines = Path(journal_dir, f"{day}.md").read_text(encoding="utf-8").splitlines()
+    assert lines[: lines.index("---", 1)] == [
+        "---",
+        "study: 1h00m",
+        "workout: true",
+        "stretch: false",
+        *own,
+    ]

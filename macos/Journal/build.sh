@@ -30,8 +30,14 @@ python_dir=$(CDPATH= cd -- "$(dirname -- "$python_executable")/.." && pwd)
 codesign_identity=${JOURNAL_CODESIGN_IDENTITY:-}
 if [ -z "$codesign_identity" ]; then
     codesign_identity=$(security find-identity -p codesigning -v 2>/dev/null | awk -F'"' '/Apple Development/ { print $2; exit }')
-    codesign_identity=${codesign_identity:--}
 fi
+# macOS ties the app's permissions (Flow's data, iCloud, Automation) to this signature:
+# an unsigned copy in /Applications would have none, and the sync would fail.
+if [ -z "$codesign_identity" ] && [ "$install" -eq 1 ]; then
+    printf '%s\n' 'Not installed: no valid Apple Development certificate. Renew it in Xcode > Settings > Accounts > Manage Certificates.' >&2
+    exit 1
+fi
+codesign_identity=${codesign_identity:--}
 
 rm -rf "$app_dir"
 mkdir -p "$contents_dir/MacOS" "$resources_dir/JournalSync/sync" "$resources_dir/JournalSync/finance"
@@ -96,11 +102,6 @@ if [ "$install" -eq 1 ]; then
     rm -rf "$install_target"
     cp -R "$app_dir" "$install_target"
     printf 'Installed to %s\n' "$install_target"
-    agent="gui/$(id -u)/com.edo.journal"
-    if launchctl print "$agent" >/dev/null 2>&1; then
-        launchctl kickstart -k "$agent"
-        printf 'Restarted %s\n' "$agent"
-    fi
 else
     printf '%s\n' "$app_dir"
 fi
