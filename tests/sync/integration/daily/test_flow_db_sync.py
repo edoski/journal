@@ -635,13 +635,13 @@ def test_get_sessions_for_day_leaves_latest_open_row_unrepaired(
     conn.close()
 
 
-def test_session_left_open_ends_with_its_day() -> None:
+def test_session_left_open_took_no_more_than_planned_once_its_day_is_over() -> None:
     day = datetime.date(2025, 12, 27)
     conn, db_uri = _make_flow_conn()
     _insert_session(
         conn,
         pk=1,
-        start=datetime.datetime(2025, 12, 27, 23, 0),
+        start=datetime.datetime(2025, 12, 27, 17, 0),
         duration=60,
         phase="flow",
         title="Study",
@@ -658,10 +658,10 @@ def test_session_left_open_ends_with_its_day() -> None:
         )
         return source.load_sessions(day, _default_schedule())[0]["end"]
 
-    half_past = datetime.datetime(2025, 12, 27, 23, 30)
+    half_past = datetime.datetime(2025, 12, 27, 17, 30)
     assert end_at(half_past) == half_past
-    midnight = datetime.datetime(2025, 12, 28)
-    assert end_at(datetime.datetime(2025, 12, 28, 9, 0)) == midnight
+    planned_end = datetime.datetime(2025, 12, 27, 18, 0)
+    assert end_at(datetime.datetime(2025, 12, 28, 9, 0)) == planned_end
     conn.close()
 
 

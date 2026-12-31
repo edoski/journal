@@ -31,6 +31,10 @@ def isolate_cache_dirs(tmp_path, monkeypatch):
     )
     monkeypatch.setattr("sync.adapters.json_daily_state.LOCK_DIR", str(lock_dir))
     monkeypatch.setattr("sync.adapters.markdown_notes.LOCK_DIR", str(lock_dir))
+    monkeypatch.setattr(
+        "sync.adapters.json_last_sync.LAST_SYNC_PATH",
+        str(tmp_path / "state" / "daily" / "last_sync.json"),
+    )
 
     yield
 

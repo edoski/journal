@@ -2,14 +2,13 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import replace
-from datetime import date, time, timedelta
+from datetime import date
 from pathlib import Path
 import pytest
 
 import sync.run.__main__ as cli
 from sync.config import PATHS
 from sync.adapters.markdown_notes import MarkdownNoteStore
-from sync.contracts.schedule import DayScheduleProfile
 from sync.run import wiring
 from sync.run.commands import grades as grades_cmd
 from sync.run.commands import media_books as media_books_cmd
@@ -38,32 +37,6 @@ def _media_book_annotations_import_args(
 
 def _grades_sync_args(degree: str = "bsc") -> argparse.Namespace:
     return argparse.Namespace(degree=degree)
-
-
-def _default_schedule() -> DayScheduleProfile:
-    return DayScheduleProfile(
-        study_start=time(8, 0),
-        study_end=time(18, 0),
-        lunch_start=time(13, 30),
-        lunch_end=time(14, 30),
-        workout_start=time(18, 0),
-        is_off_day=False,
-    )
-
-
-def _patch_daily_dependencies(
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    session_source_factory,
-    status_source_factory,
-    schedule_source_factory,
-) -> None:
-    monkeypatch.setattr(wiring, "bootstrap_storage_layout", lambda: None)
-    monkeypatch.setattr(wiring, "FlowStudySessionSource", session_source_factory)
-    monkeypatch.setattr(wiring, "ICloudDailyStatusSource", status_source_factory)
-    monkeypatch.setattr(wiring, "MarkdownScheduleSource", schedule_source_factory)
-    monkeypatch.setattr(wiring, "MarkdownNoteStore", object)
-    monkeypatch.setattr(wiring, "JsonDailyTrainingStateStore", object)
 
 
 class _StubMediaCacheStore:
@@ -253,131 +226,6 @@ def _write_grades_note(path: Path) -> None:
     )
 
 
-def test_run_daily_sync_non_today_days_first_then_today(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    anchor_day = date.today()
-    loaded_session_days: list[date] = []
-    resolved_schedule_days: list[date] = []
-    synced_days: list[tuple[date, list[dict[str, str]]]] = []
-
-    class _FakeSessionSource:
-        def load_sessions(
-            self,
-            day: date,
-            day_schedule: DayScheduleProfile,
-        ) -> list[dict[str, str]]:
-            loaded_session_days.append(day)
-            assert day_schedule == _default_schedule()
-            return [{"source_day": day.isoformat()}]
-
-    class _FakeStatusSource:
-        def target_days(self, run_anchor: date) -> tuple[date, ...]:
-            assert run_anchor == anchor_day
-            return (
-                run_anchor,
-                run_anchor - timedelta(days=1),
-                run_anchor - timedelta(days=2),
-            )
-
-    class _FakeDailySyncService:
-        def __init__(self, **kwargs) -> None:
-            _ = kwargs
-
-        def sync_day(
-            self,
-            day: date,
-            sessions: list[dict[str, str]],
-        ) -> bool:
-            synced_days.append((day, sessions))
-            return True
-
-    class _FakeScheduleSource:
-        def resolve_day(self, day: date) -> DayScheduleProfile:
-            resolved_schedule_days.append(day)
-            return _default_schedule()
-
-    monkeypatch.setattr(wiring, "DailySyncService", _FakeDailySyncService)
-
-    _patch_daily_dependencies(
-        monkeypatch,
-        session_source_factory=_FakeSessionSource,
-        status_source_factory=lambda: _FakeStatusSource(),
-        schedule_source_factory=_FakeScheduleSource,
-    )
-    wiring.run_daily_sync()
-
-    expected_days = [
-        anchor_day - timedelta(days=2),
-        anchor_day - timedelta(days=1),
-        anchor_day,
-    ]
-    assert loaded_session_days == expected_days
-    assert resolved_schedule_days == expected_days
-    assert [day for day, _sessions in synced_days] == expected_days
-
-
-@pytest.mark.parametrize("late_evening", [False, True])
-def test_run_daily_sync_takes_in_yesterday_when_it_has_sessions(
-    monkeypatch: pytest.MonkeyPatch,
-    late_evening: bool,
-) -> None:
-    anchor_day = date.today()
-    yesterday = anchor_day - timedelta(days=1)
-    loaded_session_days: list[date] = []
-    resolved_schedule_days: list[date] = []
-    synced_days: list[date] = []
-
-    class _FakeSessionSource:
-        def load_sessions(
-            self,
-            day: date,
-            day_schedule: DayScheduleProfile,
-        ) -> list[dict[str, str]]:
-            loaded_session_days.append(day)
-            assert day_schedule == _default_schedule()
-            if late_evening and day == yesterday:
-                return [{"source_day": day.isoformat()}]
-            return []
-
-    class _FakeStatusSource:
-        def target_days(self, run_anchor: date) -> tuple[date, ...]:
-            assert run_anchor == anchor_day
-            return (run_anchor,)
-
-    class _FakeDailySyncService:
-        def __init__(self, **kwargs) -> None:
-            _ = kwargs
-
-        def sync_day(
-            self,
-            day: date,
-            sessions: list[dict[str, str]],
-        ) -> bool:
-            _ = sessions
-            synced_days.append(day)
-            return True
-
-    class _FakeScheduleSource:
-        def resolve_day(self, day: date) -> DayScheduleProfile:
-            resolved_schedule_days.append(day)
-            return _default_schedule()
-
-    monkeypatch.setattr(wiring, "DailySyncService", _FakeDailySyncService)
-
-    _patch_daily_dependencies(
-        monkeypatch,
-        session_source_factory=_FakeSessionSource,
-        status_source_factory=lambda: _FakeStatusSource(),
-        schedule_source_factory=_FakeScheduleSource,
-    )
-    wiring.run_daily_sync()
-
-    assert loaded_session_days == [yesterday, anchor_day]
-    assert resolved_schedule_days == [yesterday, anchor_day]
-    assert synced_days == ([yesterday] if late_evening else []) + [anchor_day]
-
-
 def test_monthly_sync_default_anchors_window_to_today(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -484,42 +332,6 @@ def test_weekly_sync_historical_week_uses_week_end_without_current_marker(
     wiring.run_weekly_sync(date_arg="2026-06-29", no_cleanup=True)
 
     assert captured == [(date(2026, 7, 5), None)]
-
-
-def test_period_all_runs_in_expected_order(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[str] = []
-    monkeypatch.setattr(
-        wiring,
-        "run_daily_sync",
-        lambda: calls.append("daily"),
-    )
-    monkeypatch.setattr(
-        wiring,
-        "run_weekly_sync",
-        lambda *, date_arg, no_cleanup: calls.append(f"weekly:{date_arg}:{no_cleanup}"),
-    )
-    monkeypatch.setattr(
-        wiring,
-        "run_monthly_sync",
-        lambda *, month_arg, no_cleanup: calls.append(
-            f"monthly:{month_arg}:{no_cleanup}"
-        ),
-    )
-    monkeypatch.setattr(
-        wiring,
-        "run_yearly_sync",
-        lambda *, year_arg: calls.append(f"yearly:{year_arg}"),
-    )
-
-    rc = cli.main(["period", "all"])
-
-    assert rc == 0
-    assert calls == [
-        "daily",
-        "weekly:None:False",
-        "monthly:None:False",
-        "yearly:None",
-    ]
 
 
 def test_period_all_is_fail_fast(monkeypatch: pytest.MonkeyPatch) -> None:

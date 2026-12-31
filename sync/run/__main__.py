@@ -16,22 +16,16 @@ def _dispatch(args: argparse.Namespace) -> int:
         from sync.run import wiring
 
         command = args.period_command
-        if command in ("all", "daily"):
-            wiring.run_daily_sync()
-        if command in ("all", "weekly"):
-            wiring.run_weekly_sync(
-                date_arg=args.date if command == "weekly" else None,
-                no_cleanup=args.no_cleanup if command == "weekly" else False,
-            )
-        if command in ("all", "monthly"):
-            wiring.run_monthly_sync(
-                month_arg=args.month if command == "monthly" else None,
-                no_cleanup=args.no_cleanup if command == "monthly" else False,
-            )
-        if command in ("all", "yearly"):
-            wiring.run_yearly_sync(
-                year_arg=args.year if command == "yearly" else None,
-            )
+        if command == "all":
+            return 0 if wiring.run_all_sync() else 1
+        if command == "daily":
+            return 1 if wiring.run_daily_sync().failed else 0
+        if command == "weekly":
+            wiring.run_weekly_sync(date_arg=args.date, no_cleanup=args.no_cleanup)
+        if command == "monthly":
+            wiring.run_monthly_sync(month_arg=args.month, no_cleanup=args.no_cleanup)
+        if command == "yearly":
+            wiring.run_yearly_sync(year_arg=args.year)
         return 0
     if args.domain == "session":
         from sync.run.commands.session import cmd_session_rename, cmd_session_undo

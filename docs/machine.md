@@ -52,6 +52,7 @@ Repository relocation:
   (the newest revision each course was read at, so the other courses' plan keeps its room while its record can't be read)
 - shortcut pending state: `~/Library/Application Support/Journal/state/daily/status/pending/`
 - shortcut invalid diagnostics: `~/Library/Application Support/Journal/state/daily/status/invalid/` (30-day retention)
+- day of the last sync that succeeded: `~/Library/Application Support/Journal/state/daily/last_sync.json`
 - training state: `~/Library/Application Support/Journal/state/daily/training/YYYY-MM-DD.json` (14-day retention)
 - locks: `~/Library/Application Support/Journal/locks/<shard>/<sha1>.lock` (stable lock files; do not prune by age)
 - finance (folder 700, files 600): `~/Library/Application Support/Journal/finance/`
@@ -69,8 +70,11 @@ and it exits when done; their source is in `macos/LaunchAgents/`:
 - Sync (`com.edo.journal.sync`): when Flow's database, the phone's `JournalSync` folder
   or the bank store changes, and every hour on the hour. macOS reports a database change
   only once the app writing it lets go of the file, so a Flow session reaches the note
-  when Flow is quit, or on the hour while Flow stays open. Yesterday's sessions are
-  taken in too, so a late evening still arrives after midnight.
+  when Flow is quit, or on the hour while Flow stays open. Each run also catches up:
+  every day since the last run that succeeded (yesterday at least, 14 days at most, as
+  long as training state is kept), and the weeks, months and years, now over, that they
+  belong to. A past day that fails is logged and does not hold up the rest; the run then
+  exits 1 and the next one tries it again.
 - Bank fetch (`com.edo.journal.finance`): 07:30/13:30/19:30, `Umask` 077. Install only
   after the rebuilt app answers
   `/Applications/Journal.app/Contents/MacOS/Journal --finance status`.

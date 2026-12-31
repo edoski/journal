@@ -39,19 +39,12 @@ class FlowStudySessionSource(StudySessionSource):
         day_schedule: DayScheduleProfile,
     ) -> list[StudySessionRecord]:
         """Return canonical sessions, repairing superseded open Flow rows."""
-        # A session left open runs until now, but never past the end of its day.
-        now = min(
-            self._clock(),
-            datetime.datetime.combine(
-                day + datetime.timedelta(days=1), datetime.time.min
-            ),
-        )
+        now = self._clock()
         loaded = self._repository.load_day_sessions(day, now=now)
         return enrich_sessions(
             loaded.sessions,
             day=day,
             day_schedule=day_schedule,
             interruption_totals=loaded.interruption_totals,
-            now=now,
             break_defaults=self._break_defaults,
         )

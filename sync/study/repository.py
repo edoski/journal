@@ -119,7 +119,12 @@ def _fetch_sessions_for_day(
             continue
 
         completed_dt = core_data_to_datetime(completed_at) if completed_at else None
-        end_dt = completed_dt or max(now, start_dt)
+        open_end = now
+        if day < now.date():
+            # Its day is over: a session never closed took no more than was planned.
+            planned = datetime.timedelta(minutes=float(duration_planned or 0))
+            open_end = min(now, start_dt + planned)
+        end_dt = completed_dt or max(open_end, start_dt)
         actual_duration_min = max(0.0, (end_dt - start_dt).total_seconds() / 60)
         sessions.append(
             {
